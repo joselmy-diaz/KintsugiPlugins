@@ -1,0 +1,100 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "debug-asan",
+            "displayName": "Debug + ASan/UBSan",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_BUILD_TYPE": "Debug",
+                "KINTSUGI_SANITIZER": "address",
+                "Kintsugi_DIR": "$env{HOME}/Desktop/Kintsugi/out/build/debug-asan",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}"
+            }
+        },
+        {
+            "name": "debug-tsan",
+            "displayName": "Debug + TSan",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_BUILD_TYPE": "Debug",
+                "KINTSUGI_SANITIZER": "thread",
+                "Kintsugi_DIR": "$env{HOME}/Desktop/Kintsugi/out/build/debug-tsan",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}"
+            }
+        },
+        {
+            "name": "release",
+            "displayName": "Release",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_BUILD_TYPE": "Release",
+                "Kintsugi_DIR": "$env{HOME}/Desktop/Kintsugi/out/build/release",
+                "KINTSUGI_HARDEN": "OFF",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}"
+            }
+        },
+        {
+            "name": "system",
+            "displayName": "Para instalar en el sistema, con el Kintsugi instalado",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_BUILD_TYPE": "Release",
+                "Kintsugi_DIR": "/usr/local/lib/cmake/Kintsugi",
+                "CMAKE_INSTALL_PREFIX": "/usr/local"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "debug-asan",
+            "configurePreset": "debug-asan"
+        },
+        {
+            "name": "debug-tsan",
+            "configurePreset": "debug-tsan"
+        },
+        {
+            "name": "release",
+            "configurePreset": "release"
+        },
+        {
+            "name": "system",
+            "configurePreset": "system"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "debug-asan",
+            "configurePreset": "debug-asan",
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "debug-tsan",
+            "configurePreset": "debug-tsan",
+            "output": {
+                "outputOnFailure": true
+            },
+            "environment": {
+                "TSAN_OPTIONS": "halt_on_error=1 suppressions=${sourceDir}/tests/tsan.supp"
+            }
+        },
+        {
+            "name": "release",
+            "configurePreset": "release",
+            "output": {
+                "outputOnFailure": true
+            }
+        }
+    ]
+}

@@ -1,0 +1,14 @@
+!# import "dbus"
+function call(more) {
+    var o = {service: "org.kintsugi.Test", path: "/test", interface: "org.kintsugi.Test", method: "Echo"};
+    for (k in more.keys()) { o[k] = more[k]; }
+    return dbus.call(o);
+}
+var loop = [];
+var inner = loop;
+for (var i = 0; i < 60; i += 1) { inner = [inner]; }
+console.log("results:", to_json([ dbus.call({}), call({path: "not a path"}), call({bus: "other"}),
+    call({args: [300], signature: "y"}), call({args: [1, 1], signature: "ib"}),
+    call({args: ["a"], signature: "ss"}), call({args: ["a", "b"], signature: "s"}),
+    call({args: ["zz"], signature: "g"}), call({args: [x => x]}), call({args: [inner]}),
+    call({metod: "x"}), dbus.next(99)]));

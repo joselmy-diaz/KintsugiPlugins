@@ -1,0 +1,4 @@
+!# import "http"
+var pending = http.get(env("HTTP_TEST") + "/stuck");
+await wait(0.2);
+exit(0);

@@ -1,0 +1,5 @@
+!# import "http"
+var url = env("HTTP_TEST") + "/hello";
+console.log("results:", to_json([
+    http.get(url, {timout: 3}), http.get(url, {timeout: "x"}), http.get(url, {headers: {"X-A": "1\r\nX-B: 2"}}),
+    http.post(url, {a: 1}), http.get(null), http.get(url, {method: "PUT"}), http.query({list: [1]})]));

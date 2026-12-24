@@ -1,0 +1,99 @@
+!# import "test" in t
+!# import "http"
+!# import "fs"
+var base = env("HTTP_TEST");
+
+var r = await http.get(base + "/hello");
+t.test("get", () => {
+    t.equal([r.ok, r.status, r.body, r.error, r.url], [true, 200, "¡hola!", null, base + "/hello"]);
+    t.equal(r.headers["x-test"], "one, two");
+    t.equal(r.headers["set-cookie"], "a=1, x\nb=2");
+    t.ok(r.seconds >= 0);
+});
+
+r = await http.get(base + "/missing");
+t.test("a 404 is an answer, not an error", () => { t.equal([r.ok, r.status, r.body, r.error], [false, 404, "nothing here", null]); });
+
+r = await http.post(base + "/echo?" + http.query({q: "a b&ñ", n: 2, yes: true, none: null}), to_json({a: 1}),
+                    {headers: {"X-Mine": 7, "Content-Type": "application/json"}});
+t.test("post, headers and query", () => { t.equal(r.body, "POST|/echo?n=2&q=a%20b%26%C3%B1&yes=true|7|application/json|{\"a\":1}"); });
+
+r = await http.request(base + "/echo", {method: "PUT", body: "x"});
+var d = await http.request(base + "/echo", {method: "DELETE"});
+var h = await http.request(base + "/hello", {method: "HEAD"});
+var p = await http.post(base + "/echo", "");
+t.test("other methods", () => {
+    t.ok(r.body.startsWith("PUT|/echo|"));
+    t.equal(d.body, "DELETE|/echo|||");
+    t.equal([h.status, h.body], [200, ""]);
+    t.ok(p.body.startsWith("POST|"));
+});
+
+r = await http.get(base + "/go");
+d = await http.get(base + "/go", {follow: false});
+h = await http.get(base + "/loop");
+t.test("redirects", () => {
+    t.equal([r.status, r.url, r.headers["x-first"]], [200, base + "/hello", null]);
+    t.equal([d.status, d.headers.location], [302, "/hello"]);
+    t.ok(!h.ok && h.error.includes("redirects"));
+});
+
+r = await http.get(base + "/file");
+d = await http.get("file:///etc/passwd");
+t.test("only http and https", () => {
+    t.ok(!r.ok && r.body == "" && r.error != null);
+    t.ok(!d.ok && d.status == 0 && d.body == "" && d.error != null);
+});
+
+r = await http.get(base + "/gzip");
+d = await http.get(base + "/zeros");
+h = await http.get(base + "/empty");
+t.test("bodies", () => {
+    t.equal(r.body.length, 600);
+    t.equal(d.body.length, 3);
+    t.equal([h.ok, h.status, h.body], [true, 204, ""]);
+});
+
+r = await http.get(base + "/big", {max_size: 1000});
+d = await http.get(base + "/big");
+t.test("max_size", () => {
+    t.ok(!r.ok && r.error.includes("larger than max_size"));
+    t.equal(d.body.length, 300000);
+});
+
+var begin = now();
+r = await http.get(base + "/stuck", {timeout: 0.3});
+var took = now() - begin;
+d = await http.get("http://127.0.0.1:1/");
+h = await http.get(base + "/cut");
+t.test("no answer", () => {
+    t.equal([r.ok, r.status], [false, 0]);
+    t.ok(r.error != null && took < 3);
+    t.ok(!d.ok && d.status == 0 && d.error != null);
+    t.ok(!h.ok && h.error != null);
+});
+
+begin = now();
+var many = [];
+for (var i = 0; i < 20; i += 1) { many.push(http.get(base + "/slow")); }
+var good = 0;
+for (w in many) { var one = await w; if (one.ok && one.body == "slow") { good += 1; } }
+took = now() - begin;
+t.test("many at once", () => { t.equal(good, 20); t.ok(took < 5, "in parallel (" + took + ")"); });
+
+var stuck = http.get(base + "/stuck");
+await wait(0.05);
+var cancelled = cancel(stuck);
+t.test("cancel", () => { t.equal([cancelled, check(stuck)], [true, "cancelled"]); });
+
+fs.write("there.txt", "before");
+r = await http.download(base + "/big", "big.txt");
+d = await http.download(base + "/missing", "there.txt");
+h = await http.download(base + "/cut", "cut.txt");
+p = await http.download(base + "/hello", "no/such/folder/x");
+t.test("download", () => {
+    t.equal([r.ok, r.body, fs.read("big.txt").length], [true, "", 300000]);
+    t.equal([d.ok, d.status, fs.read("there.txt")], [false, 404, "before"]);
+    t.ok(!h.ok && !fs.exists("cut.txt"));
+    t.ok(!p.ok && p.error.includes("could not create the file"));
+});

@@ -1,0 +1,16 @@
+screen: "hello \u001b[0;31mred\u001b[0m\nliXe2\nxterm-256color\n20\n"
+exit: false 0 20 5
+styles: "\u001b[0;1;41mA\u001b[0;38;5;196mB\u001b[0;38;5;196;48;2;1;2;3mC\u001b[0;7mD\u001b[0m\n"
+cat: "abc\nabc\n\u001b[0;7m \u001b[0m\n"
+ctrl+c: false 130
+keys: "033   [   A 001 303 251 033   [   Z"
+end: "27\n28\n29\n30\n"
+back 10: "17\n18\n19\n20\n21"
+history: 26
+alt: "before\nafter\n"
+edit: "1\n\n2\na cd"
+title: "my title"
+reply: "ab 033   [   1   ;   3   R\n\n"
+resize: true
+size: "33\n6\n\n\n\n"
+unknown: false null false

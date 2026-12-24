@@ -1,0 +1,87 @@
+// Plugin terminal: un programa en un pseudo-terminal y su pantalla.
+!# import "terminal"
+
+// Espera a que el programa termine (o a que la pantalla tenga `want`).
+function finish(t) {
+    var info = terminal.info(t);
+    var n = 0;
+    while (info.alive && n < 500) { await wait(0.01); info = terminal.info(t); n += 1; }
+    return info;
+}
+function until(t, want) {
+    var n = 0;
+    var screen = terminal.screen(t);
+    while (!screen.includes(want) && n < 500) { await wait(0.01); screen = terminal.screen(t); n += 1; }
+    return screen;
+}
+
+// Colores, saltos y mover el cursor; el programa ve TERM y el tamaño.
+var t = terminal.open({command: "printf 'hello \\033[31mred\\033[0m\\nline2\\033[2;3HX\\n'; echo $TERM; tput cols", cols: 20, rows: 5});
+var info = finish(t);
+console.log("screen:", to_json(terminal.screen(t)));
+console.log("exit:", info.alive, info.exit_code, info.cols, info.rows);
+terminal.close(t);
+
+// Fondos, 256 colores, RGB, inverso y negrita salen como SGR.
+t = terminal.open({command: "printf '\\033[1;41mA\\033[0m\\033[38;5;196mB\\033[48;2;1;2;3mC\\033[0m\\033[7mD'", cols: 8, rows: 1});
+finish(t);
+console.log("styles:", to_json(terminal.screen(t)));
+terminal.close(t);
+
+// Escribir: la terminal repite lo escrito y cat lo devuelve; Ctrl+C lo para.
+t = terminal.open({command: "cat", cols: 12, rows: 4});
+terminal.write(t, "abc");
+terminal.key(t, {key: "Return", text: "", ctrl: false});
+console.log("cat:", to_json(until(t, "abc\nabc\n")));
+terminal.key(t, {key: "C", text: "", ctrl: true});
+info = finish(t);
+console.log("ctrl+c:", info.alive, info.exit_code);
+terminal.close(t);
+
+// Teclas con nombre y texto: lo que recibe el programa (od lo enseña).
+t = terminal.open({command: "stty raw -echo; echo ready; head -c 9 | od -An -c", cols: 60, rows: 3});
+until(t, "ready");
+terminal.key(t, "Up");
+terminal.key(t, {key: "A", text: "", ctrl: true});
+terminal.key(t, {key: "", text: "é"});
+terminal.key(t, {key: "Tab", text: "\t", shift: true});
+finish(t);
+console.log("keys:", to_json(terminal.screen(t).replace("ready", "").trim()));
+terminal.close(t);
+
+// Historial: 30 líneas en 5 filas.
+t = terminal.open({command: "seq 1 30", cols: 6, rows: 5});
+finish(t);
+console.log("end:", to_json(terminal.screen(t)));
+console.log("back 10:", to_json(terminal.screen(t, {scroll: 10})));
+console.log("history:", terminal.info(t).history);
+terminal.close(t);
+
+// Pantalla alternativa (como vim o less): al salir vuelve lo de antes.
+t = terminal.open({command: "printf 'before\\n\\033[?1049hFULL\\033[?1049lafter'", cols: 10, rows: 3});
+finish(t);
+console.log("alt:", to_json(terminal.screen(t)));
+terminal.close(t);
+
+// Región de desplazamiento, insertar y quitar líneas y caracteres.
+t = terminal.open({command: "printf '1\\n2\\n3\\n4\\033[2;3r\\033[2;1H\\033[L\\033[4;1Habcd\\033[4;2H\\033[P\\033[@'", cols: 6, rows: 4});
+finish(t);
+console.log("edit:", to_json(terminal.screen(t)));
+terminal.close(t);
+
+// El título (OSC 2) y la posición del cursor que pide el programa (ESC[6n).
+t = terminal.open({command: "printf '\\033]2;my title\\007'; stty raw -echo; printf 'ab\\033[6n'; head -c 6 | od -An -c", cols: 30, rows: 3});
+info = finish(t);
+console.log("title:", to_json(info.title));
+console.log("reply:", to_json(terminal.screen(t)));
+terminal.close(t);
+
+// Cambiar de tamaño: el programa se entera.
+t = terminal.open({command: "sleep 0.3; tput cols; tput lines", cols: 20, rows: 4});
+console.log("resize:", terminal.resize(t, 33, 6));
+finish(t);
+console.log("size:", to_json(terminal.screen(t)));
+terminal.close(t);
+
+// Una sesión que no existe.
+console.log("unknown:", terminal.write(999, "x"), to_json(terminal.screen(999)), terminal.close(999));

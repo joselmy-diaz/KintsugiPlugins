@@ -1,0 +1,105 @@
+!# import "test" in t
+!# import "dbus"
+
+function to(more) {
+    var o = {service: "org.kintsugi.Test", path: "/test", interface: "org.kintsugi.Test"};
+    for (k in more.keys()) { o[k] = more[k]; }
+    return o;
+}
+var ready = false;
+for (var i = 0; i < 200 && !ready; i += 1) {   // el servicio acaba de arrancar
+    var owned = await dbus.call({service: "org.freedesktop.DBus", path: "/org/freedesktop/DBus",
+        interface: "org.freedesktop.DBus", method: "NameHasOwner", args: ["org.kintsugi.Test"]});
+    ready = owned.value == true;
+    if (!ready) { await wait(0.02); }
+}
+t.test("the bus answers", () => { t.ok(ready); });
+
+var types = await dbus.call(to({method: "Types", args: ["a", 1, 5000000000, 1.5, true, ["x"], [1, 2], [1, "a"], {k: 1}, []]}));
+var none = await dbus.call(to({method: "Types"}));
+t.test("types without a signature", () => { t.equal([types.value, none.value], ["sixdbasaiava{sv}av", ""]); });
+
+var sig = "ynqiuxtdsogvasaya{sv}a{us}(isb)a(si)";
+var sent = [255, -5, 65535, -70000, 4000000000, -5000000000, 5000000000, 0.5, "ñ", "/a/b", "as", {type: "u", value: 3},
+            ["a", "b"], "hi", {one: 1, two: {deep: [true]}}, {"7": "seven"}, [1, "x", false], [["a", 1], ["b", 2]]];
+var types2 = await dbus.call(to({method: "Types", args: sent, signature: sig}));
+var back = await dbus.call(to({method: "Echo", args: sent, signature: sig}));
+t.test("every type goes and comes back", () => {
+    t.equal(types2.value, sig);
+    var want = sent.slice(0);
+    want[11] = 3;
+    want[13] = [104, 105];
+    t.equal(back.value, want);
+});
+
+var many = await dbus.call(to({method: "Many"}));
+var bad = await dbus.call(to({method: "Nothing"}));
+var absent = await dbus.call({service: "org.kintsugi.Absent", path: "/", interface: "a.b", method: "C"});
+var begin = now();
+var late = await dbus.call(to({method: "Never", timeout: 0.2}));
+var took = now() - begin;
+var system = await dbus.call({bus: "system", service: "a.b", path: "/", interface: "a.b", method: "C"});
+t.test("answers and errors", () => {
+    t.equal([many.ok, many.value, many.error], [true, ["a", 2], null]);
+    t.equal([bad.ok, bad.value, bad.error, bad.error_name], [false, null, "no such method", "org.freedesktop.DBus.Error.UnknownMethod"]);
+    t.ok(!absent.ok && absent.error_name == "org.freedesktop.DBus.Error.ServiceUnknown");
+    t.equal([late.ok, late.error, late.error_name], [false, "no answer in time", null]);
+    t.ok(took < 3);
+    t.ok(!system.ok && system.error != null);
+});
+
+var level = await dbus.get(to({property: "Level"}));
+var set1 = await dbus.set(to({property: "Level", value: 9, type: "u"}));
+var set2 = await dbus.set(to({property: "Name", value: "second"}));
+var set3 = await dbus.set(to({property: "Level", value: "x"}));
+var all = await dbus.get(to({}));
+t.test("properties", () => {
+    t.equal([level.value, set1.ok, set2.ok], [7, true, true]);
+    t.equal([set3.ok, set3.error, set3.error_name], [false, "wrong type", "org.kintsugi.Test.BadType"]);
+    t.equal(all.value, {Level: 9, Name: "second"});
+});
+
+var id = await dbus.listen(to({signal: "Said"}));
+var other = await dbus.listen({interface: "org.kintsugi.Other"});
+await dbus.call(to({method: "Emit", args: ["hello", 3]}));
+var s = await dbus.next(id, {timeout: 5});
+var s2 = await dbus.next(id, {timeout: 5});
+var s3 = await dbus.next(id, {timeout: 5});
+var nothing = await dbus.next(other, {timeout: 0.1});
+t.test("signals", () => {
+    t.equal([s.path, s.interface, s.signal, s.args], ["/test", "org.kintsugi.Test", "Said", ["hello", 0]]);
+    t.ok(s.sender.startsWith(":"));
+    t.equal([s2.args[1], s3.args[1], nothing], [1, 2, null]);
+});
+
+await dbus.call(to({method: "Emit", args: ["more", 1500]}));
+var got = [];
+for (var i = 0; i < 300 && (got.length == 0 || got[got.length - 1].args[1] != 1499); i += 1) {
+    got = got.concat(dbus.signals(id));
+    await wait(0.01);
+}
+t.test("signals without waiting, in order", () => {
+    t.equal(got[got.length - 1].args, ["more", 1499]);
+    var before = -1;
+    var sorted = true;
+    for (g in got) { if (g.args[1] <= before) { sorted = false; } before = g.args[1]; }
+    t.ok(sorted);
+});
+
+var waiting = dbus.next(id);
+await wait(0.05);
+var closed = dbus.close(id);
+var ended = await waiting;
+var call = dbus.call(to({method: "Never"}));
+var stopped = cancel(call);
+t.test("close and cancel", () => { t.equal([closed, ended, dbus.close(id), stopped], [true, null, false, true]); });
+
+var calls = [];
+for (var i = 0; i < 200; i += 1) { calls.push(dbus.call(to({method: "Echo", args: [i]}))); }
+var right = 0;
+for (var i = 0; i < 200; i += 1) { var r = await calls[i]; if (r.value == i) { right += 1; } }
+t.test("many calls at once", () => { t.equal(right, 200); });
+
+var shown = await dbus.notify("Title", "Body", {urgency: "low", timeout: 2});
+t.test("notify without a notification service", () => { t.ok(!shown.ok && shown.error != null); });
+dbus.close(other);

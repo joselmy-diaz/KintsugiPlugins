@@ -1,0 +1,21 @@
+# Supresiones de ThreadSanitizer para bibliotecas de terceros.
+# SDL inicia D-Bus al crear la ventana (Trama) y libdbus toma sus candados en
+# un orden que TSan marca como posible interbloqueo; no es código del proyecto.
+deadlock:libdbus-1.so
+race:libdbus-1.so
+# FFmpeg (video de Trama) decodifica con hilos propios que se sincronizan con
+# atómicos; sin instrumentar, TSan no los ve y marca carreras dentro de
+# libavcodec/libavutil (p. ej. av_frame_move_ref al vaciar el decodificador).
+race:libavcodec.so
+race:libavutil.so
+# ThorVG (dentro de libtrama, compilado con Trama): una tarea de figura lee
+# renderer->surface al preparar el relleno (tvgSwRenderer.cpp, SwShapeTask::run)
+# mientras el hilo principal cambia el destino para componer una escena
+# (SwRenderer::target). Solo usa su espacio de color, que es el mismo en las
+# dos superficies. Es de ThorVG, no de Trama; con TRAMA_THREADS=0 no ocurre.
+race:SwShapeTask::run
+race:tvg::SwRenderer::target
+# Mesa (OpenGL, prueba Karakuri) manda el trabajo a su hilo (gdrv0) y se
+# sincroniza con atómicos; sin instrumentar, TSan marca carreras con los dos
+# accesos dentro de libgallium (realloc en su hilo y free en el principal).
+race:libgallium
