@@ -55,7 +55,6 @@ t.test("input", () => {
 
 var big = "0123456789abcde\n".repeat(3276800);   // 50 MB
 var turns = 0;
-var ticking = true;
 var begin = now();
 var pending = process.run(["sh", "-c", "cat; echo done >&2"], {input: big});
 while (check(pending) == "pending") { turns += 1; await wait(0.01); }
