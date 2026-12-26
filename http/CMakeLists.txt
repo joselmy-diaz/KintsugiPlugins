@@ -1,6 +1,7 @@
-kintsugi_add_plugin(http src/http.c src/transfer.c)
+kintsugi_add_plugin(http src/http.c src/transfer.c src/text.c src/server.c src/server_http.c src/server_net.c)
 target_link_libraries(http PRIVATE PkgConfig::CURL Threads::Threads m)
 find_program(PYTHON3 python3)
 if(PYTHON3)
     plugin_test(Http 90 sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh ${Kintsugi_CTL} ${CMAKE_CURRENT_SOURCE_DIR}/tests ${PYTHON3})
+    plugin_test(HttpServe 180 sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/serve.sh ${Kintsugi_CTL} ${CMAKE_CURRENT_SOURCE_DIR}/tests ${PYTHON3})
 endif()

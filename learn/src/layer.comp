@@ -1,0 +1,112 @@
+#version 450
+// Un paso del aprendizaje en la gráfica (gpu.c). Cada KIND es una tubería.
+//
+// Todo son productos de dos filas seguidas en memoria: por eso los valores, los
+// errores y los pesos se guardan dos veces, por filas y por columnas. Escribirlos dos
+// veces cuesta poco al lado de recorrerlos a saltos. Las filas ocupan vec4 enteros.
+layout(constant_id = 0) const uint KIND = 0;
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) buffer State { vec4 f[]; };
+layout(set = 0, binding = 1) readonly buffer Inputs { float inputs[]; };
+layout(set = 0, binding = 2) readonly buffer Targets { float targets[]; };
+layout(set = 0, binding = 3) readonly buffer Order { uint order[]; };
+layout(set = 0, binding = 4) buffer Loss { float loss[]; };
+layout(set = 0, binding = 5) readonly buffer Codes { uint codes[]; };
+
+// Los sitios de `f` van en vec4. Lo mismo que Push en gpu.c.
+layout(push_constant) uniform Push {
+    uint count, batch;          // ejemplos de verdad en este lote, y los que caben
+    uint from, to;              // neuronas de la capa de antes y de esta
+    uint w, wt, m, v;           // pesos: por neurona, por entrada, y los dos de Adam
+    uint a0, a0t, a1, a1t;      // valores de antes y de esta: por ejemplo y por neurona
+    uint d1, d1t;               // error de esta capa: por ejemplo y por neurona
+    uint d2, w2t, next;         // error y pesos por entrada de la siguiente, y su tamaño
+    uint order_at, code_at, loss_at;
+    float rate;
+} p;
+
+const uint GATHER = 0, FORWARD = 1, OUTPUT = 2, HIDDEN = 3, UPDATE = 4, LOSS = 5;
+
+uint wide(uint n) { return (n + 3) / 4; }
+void put(uint row, uint i, float x) { f[row + i / 4][i % 4] = x; }
+float at(uint row, uint i) { return f[row + i / 4][i % 4]; }
+
+float product(uint a, uint b, uint n) {
+    float sum = 0;
+    for (uint i = 0; i < n; i++) sum += dot(f[a + i], f[b + i]);
+    return sum;
+}
+
+float value(uint code, float s) {
+    switch (code) {
+        case 0: return s / (1 + abs(s));
+        case 1: return tanh(clamp(s, -20.0, 20.0));
+        case 2: return 1 / (1 + exp(-clamp(s, -80.0, 80.0)));
+        case 3: return max(s, 0.0);
+        case 4: return s > 0 ? s : s * 0.01;
+    }
+    return s;
+}
+
+// La pendiente, a partir de lo que valió.
+float slope(uint code, float a) {
+    switch (code) {
+        case 0: return (1 - abs(a)) * (1 - abs(a));
+        case 1: return 1 - a * a;
+        case 2: return a * (1 - a);
+        case 3: return a > 0 ? 1 : 0;
+        case 4: return a > 0 ? 1 : 0.01;
+    }
+    return 1;
+}
+
+void main() {
+    uint x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
+    if (KIND == GATHER) {               // x: entrada (0: el 1 del sesgo), y: ejemplo
+        if (x > p.to || y >= p.batch) return;
+        float a = x == 0 || y >= p.count ? 1 : inputs[order[p.order_at + y] * p.to + x - 1];
+        put(p.a1 + y * wide(p.to + 1), x, a);
+        put(p.a1t + x * wide(p.batch), y, a);
+    } else if (KIND == FORWARD) {       // x: neurona (0: el 1), y: ejemplo
+        if (x > p.to || y >= p.batch) return;
+        float a = 1;
+        if (x > 0) {
+            uint n = wide(p.from + 1);
+            a = value(codes[p.code_at + x - 1], product(p.w + (x - 1) * n, p.a0 + y * n, n));
+        }
+        put(p.a1 + y * wide(p.to + 1), x, a);
+        put(p.a1t + x * wide(p.batch), y, a);
+    } else if (KIND == OUTPUT || KIND == HIDDEN) {   // x: neurona, y: ejemplo
+        if (x >= p.to || y >= p.batch) return;
+        float d = 0;
+        if (y < p.count) {
+            float a = at(p.a1 + y * wide(p.to + 1), x + 1);
+            if (KIND == OUTPUT) d = (a - targets[order[p.order_at + y] * p.to + x]) * 2 / float(p.to);
+            else d = product(p.d2 + y * wide(p.next), p.w2t + x * wide(p.next), wide(p.next));
+            d *= slope(codes[p.code_at + x], a);
+        }
+        put(p.d1 + y * wide(p.to), x, d);
+        put(p.d1t + x * wide(p.batch), y, d);
+    } else if (KIND == UPDATE) {        // x: entrada (0: el sesgo), y: neurona
+        if (x > p.from || y >= p.to) return;
+        uint row = y * wide(p.from + 1);
+        float g = product(p.d1t + y * wide(p.batch), p.a0t + x * wide(p.batch), wide(p.batch)) / float(p.count);
+        float m = mix(g, at(p.m + row, x), 0.9);
+        float v = mix(g * g, at(p.v + row, x), 0.999);
+        float w = at(p.w + row, x) - p.rate * m / (sqrt(v) + 1e-8);
+        put(p.m + row, x, m);
+        put(p.v + row, x, v);
+        put(p.w + row, x, w);
+        if (x > 0) put(p.wt + (x - 1) * wide(p.to), y, w);
+    } else if (KIND == LOSS) {          // x, y: el ejemplo
+        uint b = y * 8 * gl_NumWorkGroups.x + x;
+        if (b >= p.count) return;
+        float sum = 0;
+        for (uint i = 0; i < p.to; i++) {
+            float e = at(p.a1 + b * wide(p.to + 1), i + 1) - targets[order[p.order_at + b] * p.to + i];
+            sum += e * e;
+        }
+        loss[p.loss_at + b] += sum;
+    }
+}

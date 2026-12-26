@@ -1,0 +1,46 @@
+!# import "http"
+// El programa que prueba serve.py: cada ruta, un punto de http.serve.
+var port = 0;
+var big = "xxxxxxxx";
+for (var i = 0; i < 20; i += 1) { big = big + big; }
+function handler(r) {
+    var p = r.path;
+    if (p == "/hello") { http.respond(r, {body: "¡hola!"}); return; }
+    if (p == "/echo") { http.respond(r, {body: to_json(r)}); return; }
+    if (p == "/body") {
+        var text = await http.body(r);
+        if (text == null) { console.log("NOBODY", http.respond(r, {body: "late"})); return; }
+        http.respond(r, {body: text});
+        return;
+    }
+    if (p == "/length") { var got = await http.body(r); if (got != null) { http.respond(r, {body: "" + got.length}); } return; }
+    if (p == "/twice") { await http.body(r); console.log("TWICE", (await http.body(r)) == null); http.respond(r); return; }
+    if (p == "/early") { var never = http.body(r); http.respond(r, {status: 403, body: "no"}); return; }
+    if (p == "/wait") { await wait(1); http.respond(r, {body: "waited"}); return; }
+    if (p == "/short") { await wait(0.05); await wait(0.05); http.respond(r, {body: "short"}); return; }
+    if (p == "/fetch") { var own = await http.get("http://127.0.0.1:" + port + "/hello"); http.respond(r, {body: own.body}); return; }
+    if (p == "/forever") { await wait(600); return; }
+    if (p == "/fails") { throw "on purpose"; }
+    if (p == "/fails-later") { await wait(0.01); throw "on purpose, later"; }
+    if (p == "/silent") { return; }
+    if (p == "/again") { var a = http.respond(r, {body: "one"}); var b = http.respond(r, {body: "two"}); console.log("AGAIN", a, b); return; }
+    if (p == "/cookies") { http.respond(r, {status: 302, headers: {"Set-Cookie": ["a=1", "b=2"], "Location": "/hello", "X-N": 7, "X-No": null}}); return; }
+    if (p == "/split") { console.log("SPLIT", http.respond(r, {headers: {"X-A": http.unescape(r.query)}}) == null); return; }
+    if (p == "/own") { console.log("OWN", http.respond(r, {headers: {"content-length": "3"}, body: "x"}) == null); return; }
+    if (p == "/mine") { http.respond(r, {headers: {"content-security-policy": "sandbox", "x-many": 3}, body: "x"}); return; }
+    if (p == "/mine-file") { http.send_file(r, "files/a.png", {root: "files", headers: {"content-security-policy": "sandbox"}}); return; }
+    if (p == "/empty") { http.respond(r, {status: 204, body: "no"}); return; }
+    if (p == "/gone") { await wait(0.5); console.log("GONE", http.respond(r, {body: "x"})); return; }
+    if (p == "/big") { http.respond(r, {body: big}); return; }
+    if (p == "/custom") { http.send_file(r, "files/a.png", {root: "files", status: 404, headers: {"Content-Type": "text/x", "Cache-Control": "no-store"}}); return; }
+    if (p == "/fifo") { http.respond(r, {body: "" + http.send_file(r, "files/pipe")}); return; }
+    if (p == "/out") { http.respond(r, {body: "" + http.send_file(r, "secret.txt", {root: "files"})}); return; }
+    if (p == "/free") { http.send_file(r, "secret.txt"); return; }
+    if (p == "/serve") { console.log("NESTED", http.serve({port: 0}, handler) == null); http.respond(r); return; }
+    if (p == "/stop") { http.respond(r, {body: "bye"}); http.stop(); return; }
+    if (p == "/exit") { http.respond(r, {body: "bye"}); exit(3); }
+    if (!http.send_file(r, "files" + p, {root: "files"})) { http.respond(r, {status: 404, body: "missing"}); }
+}
+var usual = {"Content-Security-Policy": "frame-ancestors 'none'", "X-Content-Type-Options": "nosniff", "X-Many": ["1", "2"]};
+var done = http.serve({port: 0, max_body: 5000000, headers: usual, on_start: s => { port = s.port; console.log("PORT", s.port, s.host); }}, handler);
+console.log("RETURNED", done);

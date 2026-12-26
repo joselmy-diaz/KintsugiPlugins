@@ -63,6 +63,7 @@ KFN_PLUGIN_DESC("Terminal emulator: run a shell or a program in a pseudo-termina
 #define MAX_HISTORY 100000
 #define READ_LIMIT (1u << 20)   // lo más que se lee de una vez (1 MB)
 #define MAX_PARAMS 16
+#define MAX_WAITING (16u << 20)  // lo más que puede estar pendiente de que el programa lo lea (16 MB)
 
 // Un color: 0 el normal; COLOR_INDEX | n (0-255); COLOR_RGB | 0xRRGGBB.
 #define COLOR_INDEX 0x1000000u
@@ -110,6 +111,9 @@ typedef struct {
     int utf8_need;
     char title[256];
     bool changed;
+    // Lo que el programa aún no ha leído: nadie espera a que lo haga (flush).
+    char *waiting;
+    size_t waiting_length, waiting_capacity;
 } Session;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -235,15 +239,50 @@ static void set_alt_screen(Session *s, bool on, bool save_cursor) {
 
 // ---------------------------------------------------------------- secuencias
 
-static void reply(Session *s, const char *text) {
-    size_t length = strlen(text);
-    while (length > 0) {
-        ssize_t n = write(s->fd, text, length);
-        if (n <= 0) return;
-        text += n;
-        length -= (size_t)n;
+// Escribe lo pendiente que quepa, sin esperar. Si el programa no lee (o está
+// parado porque nadie recoge lo que él escribe), el resto queda para el
+// siguiente pump: esperar aquí colgaría la ventana.
+static void flush(Session *s) {
+    size_t sent = 0;
+    while (sent < s->waiting_length) {
+        ssize_t n = write(s->fd, s->waiting + sent, s->waiting_length - sent);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        sent += (size_t)n;
     }
+    if (!sent) return;
+    s->waiting_length -= sent;
+    memmove(s->waiting, s->waiting + sent, s->waiting_length);
 }
+
+// ¿Caben `length` bytes más en lo pendiente? Hace el sitio.
+static bool reserve(Session *s, size_t length) {
+    if (length > MAX_WAITING - s->waiting_length) return false;
+    size_t needed = s->waiting_length + length;
+    if (needed <= s->waiting_capacity) return true;
+    size_t capacity = s->waiting_capacity ? s->waiting_capacity : 256;
+    while (capacity < needed) capacity *= 2;
+    char *grown = realloc(s->waiting, capacity);
+    if (!grown) return false;
+    s->waiting = grown;
+    s->waiting_capacity = capacity;
+    return true;
+}
+
+// Manda al programa, detrás de lo que ya esperaba. O entra todo o nada (y lo dice).
+static bool send(Session *s, const char *data, size_t length) {
+    if (!s->alive || s->fd < 0) return false;
+    if (!reserve(s, length)) {
+        LOG_ERROR("terminal: the program is not reading; %zu bytes were not sent", length);
+        return false;
+    }
+    memcpy(s->waiting + s->waiting_length, data, length);
+    s->waiting_length += length;
+    flush(s);
+    return true;
+}
+
+static void reply(Session *s, const char *text) { (void)send(s, text, strlen(text)); }
 
 static int read_params(const Session *s, int *params) {
     int count = 0, value = 0;
@@ -542,7 +581,7 @@ static void feed(Session *s, const unsigned char *data, size_t length) {
 
 // ---------------------------------------------------------------- el proceso
 
-// Lee lo que el programa escribió (sin esperar) y mira si terminó.
+// Lee lo que el programa escribió y le manda lo pendiente (sin esperar), y mira si terminó.
 static void pump(Session *s) {
     if (s->fd < 0) return;
     unsigned char buffer[16384];
@@ -557,6 +596,7 @@ static void pump(Session *s) {
         if (n < 0 && errno == EINTR) continue;
         break;   // EAGAIN: no hay más; EIO o 0: el otro lado se cerró
     }
+    if (s->alive) flush(s);
     if (s->alive) {
         int status;
         pid_t done = waitpid(s->pid, &status, WNOHANG);
@@ -600,6 +640,7 @@ static void session_free(Session *s) {
     free(s->main);
     free(s->alt);
     free(s->history);
+    free(s->waiting);
     free(s);
 }
 
@@ -686,22 +727,6 @@ static Session *find(KValue id, const char *what) {
     }
     LOG_INFO("terminal.%s: no terminal with id %d", what, n);
     return NULL;
-}
-
-static bool send(Session *s, const char *data, size_t length) {
-    if (!s->alive || s->fd < 0) return false;
-    while (length > 0) {
-        ssize_t n = write(s->fd, data, length);
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno == EAGAIN) {
-            usleep(1000);   // la terminal está llena: espera a que el programa lea
-            continue;
-        }
-        if (n <= 0) return false;
-        data += n;
-        length -= (size_t)n;
-    }
-    return true;
 }
 
 KFN_ARGS(terminal_open) {
@@ -891,7 +916,8 @@ KFN_FUN(terminal_paste) {
     pthread_mutex_lock(&lock);
     Session *s = find(kfn_arg(args, 0), "paste");
     bool ok = s != NULL;
-    if (ok && s->bracketed_paste) ok = send(s, "\x1b[200~", 6);
+    // Las marcas y el texto van juntos o no van: el sitio, antes de empezar.
+    if (ok && s->bracketed_paste) ok = reserve(s, dc_string_len(text) + 12) && send(s, "\x1b[200~", 6);
     ok = ok && send(s, dc_string_chars(text), dc_string_len(text));
     if (ok && s->bracketed_paste) ok = send(s, "\x1b[201~", 6);
     pthread_mutex_unlock(&lock);

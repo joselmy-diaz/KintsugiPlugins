@@ -1,0 +1,108 @@
+// Una red aprende en la CPU y en la gráfica (si hay) y da lo mismo que neural.run.
+!# import "neural" in neural
+!# import "learn"
+!# import "test" in t
+
+var card = learn.gpu();
+var devices = card.name != null ? ["cpu", "gpu"] : ["cpu"];
+console.log("gpu:", card.name ?? card.error);
+
+// El error cuadrático medio, con neural.run.
+function loss_of(net, inputs, targets) {
+    var sum = 0;
+    for (var i = 0; i < inputs.length; i += 1) {
+        var out = neural.run(net, inputs[i]);
+        for (var k = 0; k < out.length; k += 1) { sum += (out[k] - targets[i][k]) * (out[k] - targets[i][k]); }
+    }
+    return sum / (inputs.length * targets[0].length);
+}
+function list(n, make) { var all = []; for (var i = 0; i < n; i += 1) { all.push(make(i)); } return all; }
+function noise() { return math.random() * 2 - 1; }
+function farthest(a, b) { var far = 0; for (var i = 0; i < a.length; i += 1) { far = math.max(far, math.abs(a[i] - b[i])); } return far; }
+
+var XOR = [[0, 0], [0, 1], [1, 0], [1, 1]];
+for (device in devices) {
+    var net = neural.create([2, 12, 1], {code: "tanh"});
+    var r = await learn.train(net, XOR, [[0], [1], [1], [0]], {epochs: 1500, rate: 0.02, device: device});
+    t.test(device + ": learns xor", () => {
+        t.ok(r.ok, r.error);
+        t.ok(r.device.startsWith(device), r.device);
+        t.equal(r.losses.length, 1500);
+        t.ok(r.loss < 0.01, "loss " + r.loss);
+        net.weights = r.weights;
+        t.ok(loss_of(net, XOR, [[0], [1], [1], [0]]) < 0.01, "with neural.run");
+    });
+    // Los pesos que da son una lista normal: se pueden cambiar.
+    var before = net.weights[0];
+    net.weights[0] += 1;
+    t.test(device + ": the weights can be changed", () => { t.near(net.weights[0], before + 1); });
+}
+
+// Un paso contra la pendiente medida con neural.run: Adam, la primera vez, mueve cada
+// peso `rate` hacia donde baja el error. Todas las fórmulas, dos capas y tamaños raros.
+for (device in devices) {
+    for (code in ["softsign", "tanh", "sigmoid", "relu", "leaky", "linear"]) {
+        var net = neural.create([3, 5, 9, 2], {code: code});
+        net.weights = net.weights.map(w => w * 0.5);
+        if (code == "relu" || code == "leaky") {   // que no nazca apagada: salidas rectas y sesgos altos
+            neural.set_code(net, 3, null, "linear");
+            for (var n = 0; n < 5; n += 1) { net.weights[n * 4] = 1; }
+            for (var n = 0; n < 9; n += 1) { net.weights[20 + n * 6] = 1; }
+        }
+        var inputs = list(7, i => list(3, k => noise()));
+        var targets = list(7, i => list(2, k => noise()));
+        var r = await learn.train(net, inputs, targets, {epochs: 1, batch: 7, rate: 0.001, device: device});
+        var wrong = 0;
+        var looked = 0;
+        for (var i = 0; i < net.weights.length; i += 1) {
+            var was = net.weights[i];
+            net.weights[i] = was + 0.0001;
+            var up = loss_of(net, inputs, targets);
+            net.weights[i] = was - 0.0001;
+            var slope = (up - loss_of(net, inputs, targets)) / 0.0002;
+            net.weights[i] = was;
+            if (math.abs(slope) < 0.002) { continue; }   // casi llano: manda el redondeo
+            looked += 1;
+            if (math.abs(r.weights[i] - was + (slope > 0 ? 0.001 : -0.001)) > 0.00002) { wrong += 1; }
+        }
+        t.test(device + ": the slope of " + code, () => {
+            t.near(r.loss, loss_of(net, inputs, targets), 0.00001);
+            t.ok(looked > 15, "looked at " + looked);
+            t.ok(wrong <= 1, wrong + " wrong of " + looked);   // relu y leaky: puede caer en el pico
+        });
+    }
+}
+
+// Con la misma semilla, la gráfica y la CPU van a la par: lotes que no acaban
+// justos, códigos mezclados y varias vueltas en cada tanda.
+if (devices.length == 2) {
+    var net = neural.create([5, 33, 18, 3], {code: "tanh"});
+    neural.set_code(net, 1, 4, "sigmoid");
+    neural.set_code(net, 2, 1, "softsign");
+    neural.set_code(net, 3, null, "linear");
+    net.weights = net.weights.map(w => w * 0.3);
+    var inputs = list(101, i => list(5, k => noise()));
+    var targets = inputs.map(x => [x[0] * x[1], x[2] - x[3], math.abs(x[4])]);
+    var o = {epochs: 40, batch: 16, rate: 0.002, seed: 7};
+    var a = await learn.train(net, inputs, targets, {...o, device: "cpu"});
+    var b = await learn.train(net, inputs, targets, {...o, device: "gpu"});
+    t.test("the graphics card and the cpu agree", () => {
+        t.ok(farthest(a.losses, b.losses) < 0.0005, "losses " + farthest(a.losses, b.losses));
+        t.ok(farthest(a.weights, b.weights) < 0.01, "weights " + farthest(a.weights, b.weights));
+        t.ok(a.loss < a.losses[0] * 0.3, "it learns: " + a.losses[0] + " " + a.loss);
+    });
+}
+
+// "auto": una red pequeña, siempre en la CPU.
+var small = await learn.train(neural.create([2, 8, 1]), XOR, [[0], [1], [1], [0]], {epochs: 2});
+t.test("auto: a small one on the cpu", () => { t.equal(small.device, "cpu"); });
+
+// Varias a la vez, y una que se deja a medias.
+var many = [1, 2, 3].map(i => learn.train(neural.create([2, 8, 1]), XOR, [[0], [1], [1], [0]], {epochs: 50, seed: i, device: devices[i % devices.length]}));
+var left = learn.train(neural.create([2, 200, 1]), XOR, [[0], [1], [1], [0]], {epochs: 1000000, device: devices[devices.length - 1]});
+cancel(left);
+var done = 0;
+for (one in many) { if ((await one).ok) { done += 1; } }
+var wild = await learn.train(neural.create([2, 8, 1], {code: "linear"}), XOR.map(x => x.map(v => v * math.pow(10, 38))), [[0], [1], [1], [0]], {epochs: 50, rate: 100, device: "cpu"});
+t.test("several at once", () => { t.equal(done, 3); });
+t.test("numbers without end are an error", () => { t.ok(!wild.ok && wild.weights == null && wild.error.includes("rate"), wild.error); });

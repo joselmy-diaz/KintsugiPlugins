@@ -1,0 +1,6 @@
+// Terminar el programa con la gráfica a medias.
+!# import "neural" in neural
+!# import "learn"
+var pending = learn.train(neural.create([8, 256, 256, 1]), [[1, 2, 3, 4, 5, 6, 7, 8]], [[1]], {epochs: 1000000, device: learn.gpu().name != null ? "gpu" : "cpu"});
+await wait(0.3);
+exit(0);

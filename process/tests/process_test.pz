@@ -1,0 +1,225 @@
+!# import "test" in t
+!# import "process"
+!# import "fs"
+// Los null, como texto: dentro de un arreglo escrito aquí no se guardan.
+function text(v) { return v == null ? "null" : v; }
+function ended(r) { return "code " + text(r.code) + ", signal " + text(r.signal); }
+var folder = env("PROCESS_TEST");   // con rutas sin enlaces
+
+// ------------------------------------------------------------------ run
+var r = await process.run(["printf", "%s|", "a b", "$HOME; exit 1", "*", ""]);
+t.test("run, without a shell", () => {
+    t.equal([r.ok, ended(r), r.output, r.errors, text(r.error)], [true, "code 0, signal null", "a b|$HOME; exit 1|*||", "", "null"]);
+});
+
+r = await process.run(["sh", "-c", "echo out; echo err >&2; exit 3"]);
+var k = await process.run(["sh", "-c", "kill -TERM $$"]);
+t.test("code, signal and both outputs", () => {
+    t.equal([r.ok, ended(r), r.output, r.errors, text(r.error)], [false, "code 3, signal null", "out\n", "err\n", "null"]);
+    t.equal([k.ok, ended(k), text(k.error)], [false, "code null, signal 15", "null"]);
+});
+
+r = await process.run(["no-such-program-here"]);
+k = await process.run(["./no/such"]);
+var d = await process.run(["true"], {cwd: folder + "/nowhere"});
+var x = await process.run([folder + "/plain.txt"]);
+t.test("what does not start", () => {
+    t.equal([r.ok, ended(r), r.output, r.error], [false, "code null, signal null", "", "no-such-program-here: No such file or directory"]);
+    t.ok(k.error.includes("No such file"));
+    t.equal(d.error, folder + "/nowhere: No such file or directory");
+    t.equal(x.error, folder + "/plain.txt: Permission denied");
+});
+
+r = await process.run(["pwd"], {cwd: folder});
+k = await process.run(["pwd"], {cwd: "inside"});
+t.test("cwd", () => { t.equal([r.output, k.output], [folder + "\n", folder + "/inside\n"]); });
+
+r = await process.run(["sh", "-c", "echo \"$PROCESS_A|$PROCESS_B|${PROCESS_DROP-none}|${PROCESS_KEEP}\""],
+                      {env: {PROCESS_A: "x y=z", PROCESS_B: 7}, drop: ["PROCESS_DROP", "PROCESS_NEVER"]});
+k = await process.run(["env"], {env: {PROCESS_KEEP: "new"}});
+d = await process.run(["mine"], {env: {PATH: folder + "/bin"}});
+t.test("env and drop", () => {
+    t.equal(r.output, "x y=z|7|none|kept\n");
+    t.equal(k.output.split("PROCESS_KEEP=").length, 2);
+    t.ok(k.output.includes("PROCESS_KEEP=new\n"));
+    t.equal(d.output, "mine\n");
+});
+
+r = await process.run(["cat"], {input: "one\ntwo"});
+k = await process.run(["cat"]);
+d = await process.run(["true"], {input: "x".repeat(1000000)});
+t.test("input", () => {
+    t.equal([r.output, k.output, k.ok], ["one\ntwo", "", true]);
+    t.equal([d.ok, text(d.error)], [true, "null"], "who does not read it");
+});
+
+var big = "0123456789abcde\n".repeat(3276800);   // 50 MB
+var turns = 0;
+var ticking = true;
+var begin = now();
+var pending = process.run(["sh", "-c", "cat; echo done >&2"], {input: big});
+while (check(pending) == "pending") { turns += 1; await wait(0.01); }
+r = await pending;
+t.test("50 MB in and out at once", () => {
+    t.ok(r.ok && r.output.length == big.length && r.output == big);
+    t.equal(r.errors, "done\n");
+    t.ok(turns > 1, "the script keeps running");
+});
+big = "";
+
+begin = now();
+r = await process.run(["sh", "-c", "echo before; sleep 987651 & sleep 987651"], {timeout: 0.3});
+t.test("timeout", () => {
+    t.equal([r.ok, ended(r), r.output, r.error], [false, "code null, signal 9", "before\n", "it took longer than 0.3 seconds"]);
+    t.ok(now() - begin < 5);
+});
+
+begin = now();
+r = await process.run(["sh", "-c", "sleep 987652 & echo quick"]);
+t.test("what it leaves behind goes with it", () => { t.equal([r.ok, r.output], [true, "quick\n"]); t.ok(now() - begin < 5); });
+
+begin = now();
+var many = [];
+for (var i = 0; i < 20; i += 1) { many.push(process.run(["sh", "-c", "sleep 0.3; echo " + i])); }
+var said = "";
+for (w in many) { var one = await w; said += one.output.trim() + " "; }
+t.test("many at once", () => {
+    t.equal(said, "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 ");
+    t.ok(now() - begin < 5);
+});
+
+var asleep = process.run(["sleep", "987653"]);
+await wait(0.1);
+var gone = cancel(asleep);
+t.test("cancel run", () => { t.equal([gone, check(asleep)], [true, "cancelled"]); });
+
+r = await process.run(["sh", "-c", "grep -E '^Sig(Blk|Ign)' /proc/self/status; ls /proc/self/fd | wc -l; ps -o pgid= -p $$; echo $$"]);
+var lines = r.output.split("\n");
+t.test("signals, descriptors and its own group", () => {
+    t.ok(lines[0].endsWith("0000000000000000") && lines[1].endsWith("0000000000000000"), r.output);
+    t.equal(lines[2].trim(), "4", "0, 1, 2 and the one ls opens");
+    t.equal(lines[3].trim(), lines[4].trim());
+});
+
+// ------------------------------------------------------------------ start y ask
+var helper = ["sh", folder + "/helper.sh", "@m:"];
+var m = {mark: "@m:", timeout: 20};
+var p = process.start(helper, {env: {HELLO: "ready"}});
+r = await process.ask(p, null, m);
+k = await process.ask(p, "echo one", m);
+d = await process.ask(p, "echo ", m);
+t.test("start and ask", () => {
+    t.ok(p.pid > 0 && p.error == null && process.alive(p));
+    t.equal([r, k, d], ["ready", "one", ""]);
+});
+
+var a = process.ask(p, "slow first", m);
+var b = process.ask(p, "echo second", m);
+var c = process.ask(p, "echo third", m);
+b = await b; c = await c; a = await a;
+t.test("several at once, in order", () => { t.equal([a, b, c], ["first", "second", "third"]); });
+
+a = process.ask(p, "slow lost", m);
+b = process.ask(p, "echo never sent", m);
+c = process.ask(p, "echo mine", m);
+await wait(0.05);
+cancel(a); cancel(b);
+c = await c;
+d = await process.ask(p, "echo next", m);
+t.test("cancel ask: the answers stay with their questions", () => {
+    t.equal([check(a), check(b), c, d], ["cancelled", "cancelled", "mine", "next"]);
+});
+
+var long = "y".repeat(20000000);
+r = await process.ask(p, "echo " + long, m);
+t.test("a line of 20 MB", () => { t.ok(r == long); });
+long = "";
+
+r = await process.ask(p, "noise", m);   // run.sh mira que salga en stderr
+t.equal(r, "after the noise");
+
+r = await process.stop(p);
+k = await process.stop(p);
+d = await process.ask(p, "echo x", m);
+t.test("stop", () => {
+    t.equal([ended(r), ended(k), text(d), process.alive(p)], ["code 5, signal null", "code 5, signal null", "null", false]);
+    t.equal([process.close(p), process.close(p), process.alive(p)], [true, false, false]);
+});
+d = await process.ask(p, "echo x", m);
+k = await process.stop(p);
+t.test("after close", () => { t.equal([text(d), ended(k)], ["null", "code null, signal null"]); });
+
+p = process.start(helper);
+await process.ask(p, null, m);
+a = process.ask(p, "die", m);
+b = process.ask(p, "echo x", m);
+a = await a; b = await b;
+var alive = process.alive(p);
+r = await process.stop(p);
+t.test("it dies in the middle", () => { t.equal([text(a), text(b), alive, ended(r)], ["null", "null", false, "code 9, signal null"]); });
+process.close(p);
+
+p = process.start(helper);
+await process.ask(p, null, m);
+a = await process.ask(p, "last", m);
+await wait(0.1);
+t.test("the answer before dying counts", () => { t.equal([a, process.alive(p)], ["bye", false]); });
+process.close(p);
+
+p = process.start(helper);
+await process.ask(p, null, m);
+begin = now();
+a = process.ask(p, "hang", {mark: "@m:", timeout: 0.3});
+b = process.ask(p, "echo x", m);
+a = await a; b = await b;
+r = await process.stop(p);
+t.test("ask timeout", () => {
+    t.equal([text(a), text(b), ended(r), process.alive(p)], ["null", "null", "code null, signal 9", false]);
+    t.ok(now() - begin < 5);
+});
+process.close(p);
+
+p = process.start(["sh", "-c", "trap '' TERM; while :; do sleep 987654; done"]);
+begin = now();
+r = await process.stop(p);
+var took = now() - begin;
+t.test("stop kills who does not listen", () => { t.equal(ended(r), "code null, signal 9"); t.ok(took >= 0.9 && took < 5, "" + took); });
+
+// Su salida llega antes de que nadie la pida, y mucha: ni se pierde ni crece sin fin.
+p = process.start(["sh", "-c", "echo @m:early; echo @m:next; head -c 5000000 /dev/zero | tr '\\0' '\\n' | sed 's/^/@m:/'; echo @m:late; cat"], {errors: "output"});
+await wait(0.2);
+r = await process.ask(p, null, m);
+k = await process.ask(p, null, m);
+t.test("the output waits", () => { t.equal([r, k], ["early", "next"]); });
+process.close(p);
+
+p = process.start(["sh", "-c", "read x; echo \"$x oops\" >&2; read y; echo $y"], {errors: "output"});
+a = await process.ask(p, "a");
+b = await process.ask(p, "b");
+t.test("errors with the output, and no mark: any line", () => { t.equal([a, b], ["a oops", "b"]); });
+process.close(p);
+
+p = process.start(["no-such-program-here"]);
+a = await process.ask(p, "x", m);
+r = await process.stop(p);
+t.test("start of what does not exist", () => {
+    t.equal([text(p.pid), p.error, process.alive(p), text(a), ended(r)], ["null", "no-such-program-here: No such file or directory", false, "null", "code null, signal null"]);
+});
+
+// Sigue sin el script: run.sh mira que sobreviva; aquí, que no deje un zombi ni se mate al cerrarlo.
+p = process.start(["sh", "-c", "echo $PROCESS_A > loose.txt; echo not seen; sleep 0.8; echo end >> loose.txt"], {cwd: folder, env: {PROCESS_A: "a"}, detach: true});
+a = process.alive(p);
+b = process.close(p);
+c = process.start(["true"], {detach: true});
+d = process.start(["no-such-program-here"], {detach: true});
+await wait(1.5);
+t.test("detach", () => {
+    t.equal([p.pid > 0, text(p.error), a, b], [true, "null", true, true]);
+    t.equal(fs.read(folder + "/loose.txt"), "a\nend\n");
+    t.equal([c.pid > 0, process.alive(c)], [true, false]);
+    t.equal([text(d.pid), d.error, process.alive(d)], ["null", "no-such-program-here: No such file or directory", false]);
+});
+
+r = await process.run(["sh", "-c", "ps -o stat=,comm= --ppid $PPID"]);
+lines = r.output.trim().split("\n");
+t.test("no zombies and nothing running", () => { t.ok(lines.length == 2 && r.output.includes("kintsugi-guard") && !r.output.includes("Z"), r.output); });

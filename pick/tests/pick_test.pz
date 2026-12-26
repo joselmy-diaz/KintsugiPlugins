@@ -1,0 +1,11 @@
+// El diálogo lo hace un zenity de mentira (run.sh): contesta lo que diga ANSWER.
+!# import "pick"
+var f = await pick.file({title: "A file", types: [".txt", ".md"]});
+console.log(f?.name, f?.size);
+if (f) {
+    console.log(await pick.text(f));
+    console.log(await pick.base64(f), await pick.base64(f, 1, 2), await pick.base64(f, 99) == "");
+}
+var all = await pick.files();
+console.log(all.length, all.map(x => x.name).join(","));
+console.log("saved", await pick.save("copy.txt", "saved ñ"));

@@ -11,23 +11,6 @@
 #include <unistd.h>
 #include "waiter.h"
 
-bool bytes_add(Bytes* b, const char* data, size_t length) {
-    if (length > SIZE_MAX / 2 - b->length) return false;
-    size_t needed = b->length + length + 1;
-    if (needed > b->capacity) {
-        size_t capacity = b->capacity ? b->capacity : 1024;
-        while (capacity < needed) capacity *= 2;
-        char* bigger = realloc(b->data, capacity);
-        if (!bigger) return false;
-        b->data = bigger;
-        b->capacity = capacity;
-    }
-    memcpy(b->data + b->length, data, length);
-    b->length += length;
-    b->data[b->length] = '\0';
-    return true;
-}
-
 // ---------------------------------------------------------------------------
 // El hilo
 // ---------------------------------------------------------------------------

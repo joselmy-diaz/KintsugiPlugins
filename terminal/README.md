@@ -30,6 +30,9 @@ Ejemplos: `examples/interfaces/terminal.pz` de Trama (mínimo) y `terminal-tabs.
 - **Lectura**: sin hilos. El maestro es no bloqueante y se lee todo lo que
   haya cada vez que se llama a `screen` o `info` (en una ventana, en
   `onframe`). `changed` dice si llegó algo desde la última `screen`.
+- **Escritura**: `write`, `paste` y `key` no esperan a que el programa lea. Lo que
+  no cabe en la terminal queda pendiente (hasta 16 MB; si no, dan `false` y un
+  error) y se manda en las siguientes llamadas a `screen`, `info` o `resize`.
 - **Pantalla**: celdas `{ch, fg, bg, attrs}`; pantalla principal y
   alternativa (`?47`, `?1047`, `?1049`), historial en anillo (`history`
   líneas, 1000 por defecto), región de desplazamiento (`r`).

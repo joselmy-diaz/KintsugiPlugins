@@ -1,0 +1,12 @@
+// Termina, o lo matan, con de todo a medias. Con nietos, que también cuentan.
+!# import "process"
+!# import "fs"
+var family = "sleep $PROCESS_NAP & sleep $PROCESS_NAP; true";
+var p = process.start(["sh", "-c", "sleep $PROCESS_NAP & cat"]);
+var q = process.start(["sh", "-c", "trap '' HUP TERM INT; " + family]);
+var r = process.run(["sh", "-c", family]);
+var a = process.ask(q, "x", {mark: "@"});
+await wait(0.3);
+fs.write(env("PROCESS_READY"), "yes");
+if (env("PROCESS_STAY") == "yes") { await wait(60); }
+exit(0);

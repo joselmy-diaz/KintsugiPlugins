@@ -1,4 +1,4 @@
-# Plugins de Kintsugi que no son parte del lenguaje: terminal, dbus y http.
+# Plugins de Kintsugi que no son parte del lenguaje: terminal, pick, process, dbus, http y learn.
 # Cada carpeta es un plugin suelto; se compilan con el SDK de Kintsugi
 # (docs/vm/SDK.md): -DKintsugi_DIR=carpeta de compilación de Kintsugi, o el instalado.
 cmake_minimum_required(VERSION 3.14)
@@ -26,6 +26,8 @@ function(plugin_test name timeout)
 endfunction()
 
 add_subdirectory(terminal)
+add_subdirectory(pick)
+add_subdirectory(process)
 if(PkgConfig_FOUND)
     pkg_check_modules(DBUS QUIET IMPORTED_TARGET dbus-1)
     pkg_check_modules(CURL QUIET IMPORTED_TARGET libcurl>=7.85)
@@ -39,4 +41,10 @@ if(CURL_FOUND)
     add_subdirectory(http)
 else()
     message(STATUS "Sin libcurl (7.85 o posterior): el plugin http no se compila")
+endif()
+find_package(Vulkan QUIET)   # solo las cabeceras: libvulkan se abre al usarla
+if(Vulkan_INCLUDE_DIRS)
+    add_subdirectory(learn)
+else()
+    message(STATUS "Sin las cabeceras de Vulkan: el plugin learn no se compila")
 endif()

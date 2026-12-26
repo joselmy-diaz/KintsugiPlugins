@@ -16,13 +16,14 @@
 // El resultado siempre es un objeto: {ok, status, headers, body, url, error,
 // seconds}. Sin respuesta (sin red, plazo...), status es 0 y error dice por
 // qué. null es solo para una llamada mal escrita. Página: http/README.md.
+// Lo demás del módulo: el servidor (http.serve) en server.c y los textos en text.c.
 #include <math.h>
 #include "plugin_util.h"
 #include "transfer.h"
 
 KFN_PLUGIN_NAME("http");
 KFN_PLUGIN_VERSION("1.0.0");
-KFN_PLUGIN_DESC("HTTP and HTTPS requests");
+KFN_PLUGIN_DESC("HTTP and HTTPS requests, and an HTTP server");
 
 #define DEFAULT_TIMEOUT  30.0
 #define DEFAULT_MAX_SIZE (64.0 * 1024 * 1024)
@@ -99,15 +100,6 @@ WAITER_CLEANUP(Http) {
 // La petición
 // ---------------------------------------------------------------------------
 
-static bool is_token(const char* s) {   // nombres de cabecera y métodos (RFC 9110)
-    if (!*s) return false;
-    for (; *s; s++) {
-        if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9')) continue;
-        if (!strchr("!#$%&'*+-.^_`|~", *s)) return false;
-    }
-    return true;
-}
-
 typedef struct { const char* function; Transfer* transfer; bool ok; } HeaderList;
 
 static bool add_header(const char* name, KValue value, void* data) {
@@ -121,7 +113,7 @@ static bool add_header(const char* name, KValue value, void* data) {
     }
     list->ok = false;
     // Un salto de línea en un valor añadiría otras cabeceras.
-    if (!is_token(name) || !text || strpbrk(text, "\r\n")) {
+    if (!http_is_token(name) || !text || strpbrk(text, "\r\n")) {
         LOG_ERROR("%s: the header \"%s\" is not valid (a name and a text of one line)", list->function, name);
         return false;
     }
@@ -159,7 +151,7 @@ static KValue start(KContext* ctx, const char* function, const char* url, const 
         LOG_ERROR("%s: the body must be a text (for an object, to_json(object))", function);
         return KV_NULL;
     }
-    if (method && !is_token(method)) {
+    if (method && !http_is_token(method)) {
         LOG_ERROR("%s: \"%s\" is not a method", function, method);
         return KV_NULL;
     }
@@ -298,18 +290,6 @@ KFN_FUN(http_download) {
     return start(ctx, "http.download", kfn_text(args, 0), NULL, KV_NULL, path, kfn_arg(args, 2));
 }
 
-static bool encode(Bytes* out, const char* text, size_t length) {
-    static const char HEX[] = "0123456789ABCDEF";
-    for (size_t i = 0; i < length; i++) {
-        unsigned char c = (unsigned char)text[i];
-        bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                     c == '-' || c == '.' || c == '_' || c == '~';
-        char code[3] = { '%', HEX[c >> 4], HEX[c & 15] };
-        if (!(plain ? bytes_add(out, text + i, 1) : bytes_add(out, code, 3))) return false;
-    }
-    return true;
-}
-
 typedef struct { Bytes out; bool ok; } Query;
 
 static bool add_pair(const char* key, KValue value, void* data) {
@@ -329,8 +309,8 @@ static bool add_pair(const char* key, KValue value, void* data) {
         LOG_ERROR("http.query: %s must be a text, a number or true/false", key);
         return q->ok = false;
     }
-    q->ok = (!q->out.length || bytes_add(&q->out, "&", 1)) && encode(&q->out, key, strlen(key)) &&
-            bytes_add(&q->out, "=", 1) && encode(&q->out, text, length);
+    q->ok = (!q->out.length || bytes_add(&q->out, "&", 1)) && http_escape(&q->out, key, strlen(key)) &&
+            bytes_add(&q->out, "=", 1) && http_escape(&q->out, text, length);
     return q->ok;
 }
 

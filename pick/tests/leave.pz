@@ -1,0 +1,3 @@
+!# import "pick"
+var waiting = pick.file();
+exit(0);

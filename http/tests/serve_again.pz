@@ -1,0 +1,7 @@
+!# import "http"
+var once = r => { http.respond(r); http.stop(); };
+http.serve({port: 0, on_start: s => { console.log("PORT", s.port, s.host); }}, once);
+var second = http.serve({port: 0, on_start: async_start}, once);
+function async_start(s) { await wait(0.05); console.log("SECOND", s.port); http.stop(); }
+console.stderr("AFTER " + second + "\n");
+await wait(20);

@@ -1,0 +1,20 @@
+!# import "test" in t
+!# import "http"
+t.test("escape and unescape", () => {
+    t.equal(http.escape("a b/ñ?&=+%.-_~"), "a%20b%2F%C3%B1%3F%26%3D%2B%25.-_~");
+    t.equal(http.unescape("a%20b%2f%C3%B1+c"), "a b/ñ+c");
+    t.equal(http.unescape("a+b%2B", true), "a b+");
+    t.equal([http.unescape("%"), http.unescape("%4"), http.unescape("%zz"), http.unescape("a%00b"), http.unescape("")], [null, null, null, null, ""]);
+});
+t.test("html", () => { t.equal(http.html("<a href=\"x\">'&'</a>"), "&#60;a href=&#34;x&#34;&#62;&#39;&#38;&#39;&#60;/a&#62;"); });
+t.test("same", () => {
+    t.equal([http.same("abc", "abc"), http.same("abc", "abd"), http.same("abc", "abcd"), http.same("", "")], [true, false, false, true]);
+    t.equal([http.same(null, null), http.same("1", 1), http.same("a", null)], [false, false, false]);
+});
+t.test("token", () => {
+    t.equal([http.token(32).length, http.token(1).length, http.token(2).length, http.token(3).length], [43, 2, 3, 4]);
+    var all = "";
+    for (var i = 0; i < 50; i += 1) { all = all + http.token(32); }
+    t.ok(!all.includes("+") && !all.includes("/") && !all.includes("=") && (all.includes("-") || all.includes("_")));
+    t.ok(http.token(32) != http.token(32));
+});

@@ -1,0 +1,12 @@
+!# import "process"
+var ok = process.start(["cat"]);
+var loose = process.start(["true"], {detach: true});
+console.log("results:", to_json([
+    process.run("ls -l"), process.run([]), process.run(["ls", 1]), process.run([""]), process.run(["ls"], {timout: 3}),
+    process.run(["ls"], {timeout: "x"}), process.run(["ls"], {env: ["A"]}), process.run(["ls"], {env: {"A=B": "c"}}),
+    process.run(["ls"], {env: {A: [1]}}), process.run(["ls"], {drop: "A"}), process.run(["ls"], {cwd: 3}),
+    process.run(["ls"], {input: 3}), process.run(["ls"], 7), process.start(["ls"], {errors: "file"}),
+    process.start(["ls"], {input: "x"}), process.start(["ls"], {detach: 1}), process.start(["ls"], {detach: true, errors: "output"}),
+    process.ask(loose, "x"), process.ask(loose, null), process.stop(loose), process.ask(null, "x"), process.ask({id: 999}, "x"),
+    process.ask(ok, "a\nb"), process.ask(ok, 3), process.ask(ok, "a", {mark: 3}), process.ask(ok, "a", {mark: "x\n"}),
+    process.alive(3), process.stop({}), process.close("x")]));

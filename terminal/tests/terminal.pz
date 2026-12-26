@@ -83,5 +83,23 @@ finish(t);
 console.log("size:", to_json(terminal.screen(t)));
 terminal.close(t);
 
+// Pegar mucho no espera al programa: ni con uno que no lee ni con uno que
+// devuelve todo (se pararían los dos). Lo que falta llega mientras se mira la pantalla.
+function lines(count) {
+    var out = [];
+    for (var i = 1; i <= count; i += 1) { out.push("line " + i); }
+    return out.join("\n") + "\n";
+}
+t = terminal.open({command: "stty raw -echo; echo ready; sleep 60", cols: 20, rows: 3});
+until(t, "ready");
+console.log("not reading:", terminal.paste(t, lines(20000)), terminal.info(t).alive);
+terminal.close(t);
+t = terminal.open({command: "stty -echo; echo ready; cat", cols: 20, rows: 3});
+until(t, "ready");
+console.log("echo:", terminal.paste(t, lines(20000)));
+terminal.write(t, "the end\n");
+console.log("all of it:", to_json(until(t, "the end")));
+terminal.close(t);
+
 // Una sesión que no existe.
 console.log("unknown:", terminal.write(999, "x"), to_json(terminal.screen(999)), terminal.close(999));

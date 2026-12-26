@@ -1,0 +1,10 @@
+!# import "http"
+var ok = r => { http.respond(r); };
+var results = [
+    http.serve({prt: 1}, ok), http.serve({port: 70000}, ok), http.serve({port: 0}), http.serve({port: 0, on_start: 3}, ok),
+    http.respond("x", {}), http.token(0), http.token(1.5), http.html(3),
+    http.serve({port: 0, headers: {"content-type": "a"}}, ok), http.serve({port: 0, headers: {"X": "a\nb"}}, ok), http.serve({port: 0, headers: 1}, ok)];
+console.log("results:", results.length, results.every(x => x == null) ? "null" : "other");
+console.log("busy:", to_json(http.serve({port: number(args()[0])}, ok)));
+console.log("host:", to_json(http.serve({port: 0, host: "300.1.1.1"}, ok)));
+console.log("stop:", http.stop());

@@ -1,0 +1,16 @@
+!# import "neural" in neural
+!# import "learn"
+var net = neural.create([2, 3, 1]);
+var results = [];
+results.push(learn.train());
+results.push(learn.train(net, [], []));
+results.push(learn.train(net, [[1, 2]], [[1], [2]]));
+results.push(learn.train(net, [[1, 2], [1]], [[1], [2]]));
+results.push(learn.train(net, [[1, 2]], [["a"]]));
+results.push(learn.train(net, [[1, 2]], [[1]], {epoch: 3}));
+results.push(learn.train(net, [[1, 2]], [[1]], {batch: 0}));
+results.push(learn.train(net, [[1, 2]], [[1]], {device: "tpu"}));
+results.push(learn.train({...net, weights: [1, 2]}, [[1, 2]], [[1]]));
+neural.set_code(net, 1, 0, "sin(sum)");
+results.push(learn.train(net, [[1, 2]], [[1]]));
+console.log("results:", results.filter(r => r != null).length);

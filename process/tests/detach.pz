@@ -1,0 +1,8 @@
+// Deja uno suelto (detach) y otro que no, y termina o espera a que lo maten.
+!# import "process"
+!# import "fs"
+var p = process.start(["sleep", "60"], {detach: true});
+var q = process.start(["cat"]);
+fs.write(env("PROCESS_TEST") + "/pid", "" + p.pid);
+if (env("PROCESS_STAY") == "yes") { await wait(60); }
+exit(0);

@@ -1,0 +1,4 @@
+!# import "pick"
+console.log(pick.file({types: "png"}), pick.file({types: ["*"]}), pick.file({typo: 1}));
+console.log(pick.text("/etc/passwd"), pick.base64({id: "/nothing/here"}));
+console.log(pick.save("../x", "a"), pick.save("x", null));

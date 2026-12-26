@@ -5,8 +5,11 @@ un programa solo carga los que importa.
 
 | Plugin | Para qué | Necesita |
 |---|---|---|
-| [`http`](http/README.md) | Peticiones HTTP y HTTPS: `await http.get(url)` | libcurl 7.85 |
+| [`http`](http/README.md) | Peticiones HTTP y HTTPS: `await http.get(url)`; y un servidor: `http.serve` | libcurl 7.85 |
 | [`dbus`](dbus/README.md) | Los servicios del sistema y del escritorio: red, batería, notificaciones | libdbus |
+| [`learn`](learn/README.md) | Una red de `neural` aprende de ejemplos, en la gráfica o en la CPU | cabeceras de Vulkan |
+| [`pick`](pick/README.md) | Los archivos que elige quien usa el programa: `await pick.file()` | `zenity` o `kdialog` al usarlo |
+| [`process`](process/README.md) | Otros programas, sin shell y sin bloquear: `await process.run(["git", "status"])` | Linux 5.11 |
 | [`terminal`](terminal/README.md) | Un emulador de terminal, para mostrarlo en una ventana | — |
 
 Si falta una biblioteca, ese plugin no se compila y los demás sí. Ninguno vale

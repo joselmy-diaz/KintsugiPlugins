@@ -8,14 +8,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <curl/curl.h>
-
-typedef struct {
-    char*  data;      // siempre termina en '\0'
-    size_t length, capacity;
-} Bytes;
-
-/** Añade al final; false si no hay memoria. */
-bool bytes_add(Bytes* b, const char* data, size_t length);
+#include "text.h"
 
 /**
  * Una petición. La prepara quien llama; desde transfer_start es del hilo de
