@@ -62,11 +62,11 @@ static KValue headers_value(Bytes* raw) {
                 const char* between = strcmp(line, "set-cookie") == 0 ? "\n" : ", ";
                 if (bytes_add(&joined, dc_string_chars(before), dc_string_len(before)) &&
                     bytes_add(&joined, between, strlen(between)) && bytes_add(&joined, text, strlen(text))) {
-                    plugin_put(headers, line, dc_string_new_len(joined.data, joined.length));
+                    kfn_put(headers, line, dc_string_new_len(joined.data, joined.length));
                 }
                 free(joined.data);
             } else {
-                plugin_put(headers, line, dc_string_new(text));
+                kfn_put(headers, line, dc_string_new(text));
             }
         }
         *end = saved;
@@ -83,11 +83,11 @@ WAITER_COMPLETE(Http) {
     bool answered = !t->error[0];
     dc_dict_put(r, "ok", kv_bool(answered && t->status >= 200 && t->status < 300));
     dc_dict_put(r, "status", kv_int(t->status));
-    plugin_put(r, "headers", headers_value(&t->headers));
-    plugin_put(r, "body", dc_string_new_len(t->response.data ? t->response.data : "", t->response.length));
-    plugin_put(r, "url", dc_string_new(t->url ? t->url : ""));
-    plugin_put(r, "error", answered ? KV_NULL : dc_string_new(t->error));
-    plugin_put(r, "seconds", kv_double(t->seconds));
+    kfn_put(r, "headers", headers_value(&t->headers));
+    kfn_put(r, "body", dc_string_new_len(t->response.data ? t->response.data : "", t->response.length));
+    kfn_put(r, "url", dc_string_new(t->url ? t->url : ""));
+    kfn_put(r, "error", answered ? KV_NULL : dc_string_new(t->error));
+    kfn_put(r, "seconds", kv_double(t->seconds));
     return r;
 }
 
@@ -134,7 +134,7 @@ static KValue start(KContext* ctx, const char* function, const char* url, const 
                     const char* path, KValue options) {
     static const char* const ALL[] = { "headers", "timeout", "max_size", "follow", "method", "body", NULL };
     static const char* const FILE_ONES[] = { "headers", "timeout", "follow", NULL };
-    if (!plugin_allowed(ctx, function)) return KV_NULL;
+    if (!kfn_outside_daemon(ctx, function)) return KV_NULL;
     if (!url || !*url) {
         LOG_ERROR("%s: give the url (a text)", function);
         return KV_NULL;
@@ -146,7 +146,7 @@ static KValue start(KContext* ctx, const char* function, const char* url, const 
         !plugin_option_number(options, function, "timeout", 0, MAX_TIMEOUT, &timeout) ||
         !plugin_option_number(options, function, "max_size", 0, MAX_MAX_SIZE, &max_size) ||
         !plugin_option_bool(options, function, "follow", &follow)) return KV_NULL;
-    if (kv_is_null(body)) body = plugin_option(options, "body");
+    if (kv_is_null(body)) body = kfn_option(options, "body");
     if (!kv_is_null(body) && !dc_is_string(body)) {
         LOG_ERROR("%s: the body must be a text (for an object, to_json(object))", function);
         return KV_NULL;
@@ -155,7 +155,7 @@ static KValue start(KContext* ctx, const char* function, const char* url, const 
         LOG_ERROR("%s: \"%s\" is not a method", function, method);
         return KV_NULL;
     }
-    KValue headers = plugin_option(options, "headers");
+    KValue headers = kfn_option(options, "headers");
     if (!kv_is_null(headers) && !dc_is_dict(headers)) {
         LOG_ERROR("%s: headers must be an object ({name: value})", function);
         return KV_NULL;
@@ -172,7 +172,7 @@ static KValue start(KContext* ctx, const char* function, const char* url, const 
         transfer_release(t);
         return KV_NULL;
     }
-    if (path && !plugin_path(ctx, path, t->path, sizeof t->path)) {
+    if (path && !kvm_path(kctx_vm(ctx), path, t->path, sizeof t->path)) {
         LOG_ERROR("%s: the path is too long", function);
         transfer_release(t);
         return KV_NULL;
@@ -214,11 +214,7 @@ static KValue start(KContext* ctx, const char* function, const char* url, const 
     }
     waiting->transfer = t;
     if (!transfer_start(t)) atomic_store(&t->done, true);   // t->error dice por qué
-    WaiterSpec spec = WAITER_SPEC(Http, waiting, "http");
-    spec.vm = kctx_vm(ctx);
-    spec.wake_check = true;
-    spec.max_poll_ms = 1000;
-    return waiter_start_spec(&spec);
+    return waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Http, waiting, "http"));
 }
 
 // ---------------------------------------------------------------------------
@@ -235,7 +231,7 @@ KFN_DESC(http_get) { return "GET a url (await): {ok, status, headers, body, url,
 KFN_FUN(http_get) {
     (void)self;
     KValue options = kfn_arg(args, 1);
-    if (!kv_is_null(plugin_option(options, "body")) || !kv_is_null(plugin_option(options, "method"))) {
+    if (!kv_is_null(kfn_option(options, "body")) || !kv_is_null(kfn_option(options, "method"))) {
         LOG_ERROR("http.get: for a method or a body use http.request");
         return KV_NULL;
     }

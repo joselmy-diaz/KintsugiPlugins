@@ -62,8 +62,8 @@ WAITER_COMPLETE(Dbus) {
     const char* text = NULL;
     if (reply) dbus_message_get_args(reply, NULL, DBUS_TYPE_STRING, &text, DBUS_TYPE_INVALID);
     else text = ctx->call->error;
-    plugin_put(r, "error", dc_string_new(text && *text ? text : name ? name : "unknown error"));
-    plugin_put(r, "error_name", name ? dc_string_new(name) : KV_NULL);
+    kfn_put(r, "error", dc_string_new(text && *text ? text : name ? name : "unknown error"));
+    kfn_put(r, "error_name", name ? dc_string_new(name) : KV_NULL);
     return r;
 }
 
@@ -85,11 +85,7 @@ static KValue send_message(KContext* ctx, const char* function, DBusBusType bus,
         free(waiting);
         return KV_NULL;
     }
-    WaiterSpec spec = WAITER_SPEC(Dbus, waiting, "dbus");
-    spec.vm = kctx_vm(ctx);
-    spec.wake_check = true;
-    spec.max_poll_ms = 1000;
-    return waiter_start_spec(&spec);
+    return waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Dbus, waiting, "dbus"));
 }
 
 // A quién se llama. Los textos son prestados (de las opciones).
@@ -119,7 +115,7 @@ static bool valid(const char* function, const char* what, const char* text, dbus
 
 static bool read_target(KContext* ctx, KValue options, const char* function, const char* const* names, Target* t) {
     *t = (Target){ .timeout = DEFAULT_TIMEOUT };
-    if (!plugin_allowed(ctx, function)) return false;
+    if (!kfn_outside_daemon(ctx, function)) return false;
     if (!dc_is_dict(options)) {
         LOG_ERROR("%s: give an object ({service, path, interface...})", function);
         return false;
@@ -164,7 +160,7 @@ KFN_FUN(dbus_call) {
         !plugin_option_text(options, function, "method", &method) ||
         !plugin_option_text(options, function, "signature", &signature) ||
         !valid(function, "method", method, dbus_validate_member)) return KV_NULL;
-    KValue list = plugin_option(options, "args");
+    KValue list = kfn_option(options, "args");
     if (!kv_is_null(list) && !dc_is_array(list)) {
         LOG_ERROR("%s: args must be a list", function);
         return KV_NULL;
@@ -216,7 +212,7 @@ KFN_FUN(dbus_set) {
     DBusMessage* m = new_message(&t, PROPERTIES, "Set");
     if (!m) return KV_NULL;
     // El valor va dentro de un variant: con type, {type, value}.
-    KValue value = plugin_option(options, "value");
+    KValue value = kfn_option(options, "value");
     KValue list = dc_array_new(3), wrapped = KV_NULL;
     KValue text = dc_string_new(t.interface);
     dc_array_push(list, text);
@@ -226,7 +222,7 @@ KFN_FUN(dbus_set) {
     dc_release(text);
     if (type) {
         wrapped = dc_tree_new();
-        plugin_put(wrapped, "type", dc_string_new(type));
+        kfn_put(wrapped, "type", dc_string_new(type));
         dc_dict_put(wrapped, "value", value);
         value = wrapped;
     }
@@ -257,7 +253,7 @@ KFN_FUN(dbus_notify) {
     static const char* const NAMES[] = { "icon", "timeout", "urgency", "replaces", "app", NULL };
     (void)self;
     const char* function = "dbus.notify";
-    if (!plugin_allowed(ctx, function)) return KV_NULL;
+    if (!kfn_outside_daemon(ctx, function)) return KV_NULL;
     KValue options = kfn_arg(args, 2);
     const char *title = kfn_text(args, 0), *body = kv_is_null(kfn_arg(args, 1)) ? "" : kfn_text(args, 1);
     const char *icon = "", *urgency = "normal", *app = "Kintsugi";
@@ -379,7 +375,7 @@ KFN_FUN(dbus_listen) {
     KValue options = kfn_arg(args, 0);
     const char *service = NULL, *path = NULL, *interface = NULL, *member = NULL;
     DBusBusType bus = DBUS_BUS_SESSION;
-    if (!plugin_allowed(ctx, function) || !plugin_options(options, function, NAMES) ||
+    if (!kfn_outside_daemon(ctx, function) || !plugin_options(options, function, NAMES) ||
         !read_bus(options, function, &bus) || !plugin_option_text(options, function, "service", &service) ||
         !plugin_option_text(options, function, "path", &path) ||
         !plugin_option_text(options, function, "interface", &interface) ||
@@ -407,19 +403,15 @@ KFN_FUN(dbus_listen) {
         free(waiting);
         return KV_NULL;
     }
-    WaiterSpec spec = WAITER_SPEC(Listen, waiting, "dbus.listen");
-    spec.vm = kctx_vm(ctx);
-    spec.wake_check = true;
-    spec.max_poll_ms = 1000;
-    return waiter_start_spec(&spec);
+    return waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Listen, waiting, "dbus.listen"));
 }
 
 static KValue signal_value(DBusMessage* m) {
     KValue s = dc_tree_new();
     const char* fields[][2] = { { "path", dbus_message_get_path(m) }, { "interface", dbus_message_get_interface(m) },
                                 { "signal", dbus_message_get_member(m) }, { "sender", dbus_message_get_sender(m) } };
-    for (size_t i = 0; i < 4; i++) plugin_put(s, fields[i][0], fields[i][1] ? dc_string_new(fields[i][1]) : KV_NULL);
-    plugin_put(s, "args", values_read(m));
+    for (size_t i = 0; i < 4; i++) kfn_put(s, fields[i][0], fields[i][1] ? dc_string_new(fields[i][1]) : KV_NULL);
+    kfn_put(s, "args", values_read(m));
     return s;
 }
 
@@ -469,11 +461,8 @@ KFN_FUN(dbus_next) {
     }
     waiting->listener = l;
     WaiterSpec spec = WAITER_SPEC(Next, waiting, "dbus.next");
-    spec.vm = kctx_vm(ctx);
-    spec.wake_check = true;
-    spec.max_poll_ms = 1000;
     if (timeout >= 0) spec.deadline_ns = waiting->deadline_ns = waiter_now_ns() + (uint64_t)(timeout * 1e9);
-    return waiter_start_spec(&spec);
+    return waiter_start_wake(kctx_vm(ctx), spec);
 }
 
 KFN_ARGS(dbus_signals) {

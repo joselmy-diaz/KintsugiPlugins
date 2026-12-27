@@ -204,18 +204,18 @@ static KValue request_value(const Conn* c) {
         if (dc_is_string(before)) {
             Bytes joined = {0};
             if (bytes_text(&joined, dc_string_chars(before)) && bytes_text(&joined, ", ") && bytes_text(&joined, h->value))
-                plugin_put(headers, h->name, dc_string_new(joined.data));
+                kfn_put(headers, h->name, dc_string_new(joined.data));
             bytes_free(&joined);
         } else {
-            plugin_put(headers, h->name, dc_string_new(h->value));
+            kfn_put(headers, h->name, dc_string_new(h->value));
         }
     }
     dc_dict_put(r, "id", kv_int((int64_t)c->id));
-    plugin_put(r, "method", dc_string_new(c->request.method));
-    plugin_put(r, "path", dc_string_new(c->request.path));
-    plugin_put(r, "query", dc_string_new(c->request.query));
-    plugin_put(r, "headers", headers);
-    plugin_put(r, "address", dc_string_new(c->address));
+    kfn_put(r, "method", dc_string_new(c->request.method));
+    kfn_put(r, "path", dc_string_new(c->request.path));
+    kfn_put(r, "query", dc_string_new(c->request.query));
+    kfn_put(r, "headers", headers);
+    kfn_put(r, "address", dc_string_new(c->address));
     dc_dict_put(r, "length", c->request.length < 0 ? KV_NULL : kv_int(c->request.length));
     return r;
 }
@@ -358,7 +358,7 @@ KFN_FUN(http_serve) {
     KValue options = kfn_arg(args, 0), handler = kfn_arg(args, 1);
     const char* host = "127.0.0.1";
     double port = 8090, max_head = 16384, max_body = 33554432;
-    if (!plugin_allowed(ctx, "http.serve") || !plugin_options(options, "http.serve", NAMES) ||
+    if (!kfn_outside_daemon(ctx, "http.serve") || !plugin_options(options, "http.serve", NAMES) ||
         !plugin_option_text(options, "http.serve", "host", &host) ||
         !plugin_option_number(options, "http.serve", "port", 0, 65535, &port) ||
         !plugin_option_number(options, "http.serve", "max_head", 256, MAX_HEAD, &max_head) ||
@@ -367,7 +367,7 @@ KFN_FUN(http_serve) {
         LOG_ERROR("http.serve: port must be a whole number");
         return KV_NULL;
     }
-    KValue on_start = plugin_option(options, "on_start");
+    KValue on_start = kfn_option(options, "on_start");
     if (!kv_is_null(on_start) && !vm_is_callable(on_start)) {
         LOG_ERROR("http.serve: on_start must be a function");
         return KV_NULL;
@@ -381,7 +381,7 @@ KFN_FUN(http_serve) {
         LOG_ERROR("http.serve: this program is already serving");
         return KV_NULL;
     }
-    if (!read_defaults(plugin_option(options, "headers"), &server.defaults)) {
+    if (!read_defaults(kfn_option(options, "headers"), &server.defaults)) {
         free_defaults(&server.defaults);
         atomic_store(&running, NULL);
         return KV_NULL;
@@ -392,7 +392,7 @@ KFN_FUN(http_serve) {
         free_defaults(&server.defaults);
         atomic_store(&running, NULL);
         KValue failed = dc_tree_new();
-        plugin_put(failed, "error", dc_string_new(error));
+        kfn_put(failed, "error", dc_string_new(error));
         return failed;
     }
 #ifdef __GLIBC__
@@ -406,7 +406,7 @@ KFN_FUN(http_serve) {
     if (!kv_is_null(on_start)) {
         KValue where = dc_tree_new();
         dc_dict_put(where, "port", kv_int(at));
-        plugin_put(where, "host", dc_string_new(host));
+        kfn_put(where, "host", dc_string_new(host));
         call_function(&server, on_start, NULL, where);
     }
     loop(&server);
@@ -490,11 +490,7 @@ KFN_FUN(http_body) {
     waiting->conn = c;
     conn_retain(c);
     conn_read_body(c);
-    WaiterSpec spec = WAITER_SPEC(Body, waiting, "http.body");
-    spec.vm = kctx_vm(ctx);
-    spec.wake_check = true;
-    spec.max_poll_ms = 1000;
-    KValue waiter = waiter_start_spec(&spec);
+    KValue waiter = waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Body, waiting, "http.body"));
     if (kv_is_null(waiter)) conn_answer_text(c, 503, "too many things at once\n");
     return waiter;
 }
@@ -504,7 +500,7 @@ static bool read_options(KContext* ctx, KValue options, HeaderWriter* w, int* st
     double number = *status;
     if (!plugin_option_number(options, w->function, "status", 200, 599, &number)) return false;
     *status = (int)number;
-    KValue headers = plugin_option(options, "headers");
+    KValue headers = kfn_option(options, "headers");
     if (!kv_is_null(headers) && !dc_is_dict(headers)) {
         LOG_ERROR("%s: headers must be an object ({name: value})", w->function);
         return false;
@@ -541,7 +537,7 @@ KFN_FUN(http_respond) {
     Conn* c;
     KValue options = kfn_arg(args, 1);
     if (!find_conn(ctx, kfn_arg(args, 0), "http.respond", &c) || !plugin_options(options, "http.respond", NAMES)) return KV_NULL;
-    KValue body = plugin_option(options, "body");
+    KValue body = kfn_option(options, "body");
     if (!kv_is_null(body) && !dc_is_string(body)) {
         LOG_ERROR("http.respond: the body must be a text (for an object, to_json(object))");
         return KV_NULL;
@@ -639,8 +635,8 @@ KFN_FUN(http_send_file) {
     struct stat s;
     Reply reply = { .file = -1 };
     bool ok = c && !conn_answered(c) && strlen(dc_string_chars(given)) == dc_string_len(given) &&
-              plugin_path(ctx, dc_string_chars(given), path, sizeof path) &&
-              (!root || plugin_path(ctx, root, base, sizeof base)) &&
+              kvm_path(kctx_vm(ctx), dc_string_chars(given), path, sizeof path) &&
+              (!root || kvm_path(kctx_vm(ctx), root, base, sizeof base)) &&
               (reply.file = open_file(path, base, real, sizeof real, &s)) >= 0;
     if (ok) {
         char etag[80];

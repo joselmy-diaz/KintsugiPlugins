@@ -152,12 +152,12 @@ WAITER_COMPLETE(Learn) {
     bool ok = !job->error[0];
     KValue r = dc_tree_new();
     dc_dict_put(r, "ok", kv_bool(ok));
-    plugin_put(r, "weights", ok ? numbers(job->weights, job->weight_count) : KV_NULL);
+    kfn_put(r, "weights", ok ? numbers(job->weights, job->weight_count) : KV_NULL);
     dc_dict_put(r, "loss", job->done_epochs ? kv_double(job->losses[job->done_epochs - 1]) : KV_NULL);
-    plugin_put(r, "losses", numbers(job->losses, job->done_epochs));
-    plugin_put(r, "device", dc_string_new(job->used));
+    kfn_put(r, "losses", numbers(job->losses, job->done_epochs));
+    kfn_put(r, "device", dc_string_new(job->used));
     dc_dict_put(r, "seconds", kv_double(job->seconds));
-    plugin_put(r, "error", ok ? KV_NULL : dc_string_new(job->error));
+    kfn_put(r, "error", ok ? KV_NULL : dc_string_new(job->error));
     return r;
 }
 WAITER_CLEANUP(Learn) {
@@ -284,7 +284,7 @@ KFN_ARGS(learn_train) {
 KFN_DESC(learn_train) { return "A network of neural learns from samples (await): {ok, weights, loss, losses, device, seconds, error}"; }
 KFN_FUN(learn_train) {
     (void)self;
-    if (!plugin_allowed(ctx, "learn.train")) return KV_NULL;
+    if (!kfn_outside_daemon(ctx, "learn.train")) return KV_NULL;
     Job* job = calloc(1, sizeof *job);
     LearnContext* waiting = WAITER_NEW_CONTEXT(Learn);
     if (!job || !waiting) {
@@ -303,21 +303,17 @@ KFN_FUN(learn_train) {
         snprintf(job->error, sizeof job->error, "could not start a thread");
         atomic_store(&job->done, true);
     }
-    WaiterSpec spec = WAITER_SPEC(Learn, waiting, "learn");
-    spec.vm = kctx_vm(ctx);
-    spec.wake_check = true;
-    spec.max_poll_ms = 1000;
-    return waiter_start_spec(&spec);
+    return waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Learn, waiting, "learn"));
 }
 
 KFN_DESC(learn_gpu) { return "The graphics card that learn.train would use: {name, error}"; }
 KFN_FUN(learn_gpu) {
     (void)args; (void)self;
-    if (!plugin_allowed(ctx, "learn.gpu")) return KV_NULL;
+    if (!kfn_outside_daemon(ctx, "learn.gpu")) return KV_NULL;
     char why[256] = "";
     const char* name = gpu_name(why, sizeof why);
     KValue r = dc_tree_new();
-    plugin_put(r, "name", name ? dc_string_new(name) : KV_NULL);
-    plugin_put(r, "error", name ? KV_NULL : dc_string_new(why));
+    kfn_put(r, "name", name ? dc_string_new(name) : KV_NULL);
+    kfn_put(r, "error", name ? KV_NULL : dc_string_new(why));
     return r;
 }

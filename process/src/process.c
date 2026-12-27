@@ -43,9 +43,9 @@ WAITER_COMPLETE(Run) {
     KValue r = dc_tree_new();
     dc_dict_put(r, "ok", kv_bool(!c->error[0] && c->status == 0));
     put_status(r, c->status);
-    plugin_put(r, "output", dc_string_new_len(bytes_at(&c->output), bytes_size(&c->output)));
-    plugin_put(r, "errors", dc_string_new_len(bytes_at(&c->errors), bytes_size(&c->errors)));
-    plugin_put(r, "error", c->error[0] ? dc_string_new(c->error) : KV_NULL);
+    kfn_put(r, "output", dc_string_new_len(bytes_at(&c->output), bytes_size(&c->output)));
+    kfn_put(r, "errors", dc_string_new_len(bytes_at(&c->errors), bytes_size(&c->errors)));
+    kfn_put(r, "error", c->error[0] ? dc_string_new(c->error) : KV_NULL);
     return r;
 }
 WAITER_CLEANUP(Run) {
@@ -72,13 +72,6 @@ END_WAITER_CONTEXT(Ask)
 WAITER_CHECK(Ask) { return atomic_load(&ctx->ask->done); }
 WAITER_COMPLETE(Ask) { return ctx->ask->answer ? dc_string_new_len(ctx->ask->answer, ctx->ask->answer_length) : KV_NULL; }
 WAITER_CLEANUP(Ask) { ask_leave(ctx->ask); }
-
-static KValue start_waiting(KContext* ctx, WaiterSpec spec) {
-    spec.vm = kctx_vm(ctx);
-    spec.wake_check = true;
-    spec.max_poll_ms = 1000;
-    return waiter_start_spec(&spec);
-}
 
 // ---------------------------------------------------------------------------
 // Lo que se arranca
@@ -139,7 +132,7 @@ static bool env_add(const char* name, KValue value, void* data) {
 
 // El del script, sin los de `drop` y con los de `env`. En `what` aunque falle.
 static bool read_environment(Launch* what, KValue options, const char* function) {
-    KValue set = plugin_option(options, "env"), drop = plugin_option(options, "drop");
+    KValue set = kfn_option(options, "env"), drop = kfn_option(options, "drop");
     if (!kv_is_null(set) && !dc_is_dict(set)) {
         LOG_ERROR("%s: env must be an object ({NAME: value})", function);
         return false;
@@ -170,7 +163,7 @@ static bool read_launch(KContext* ctx, Launch* what, KValue command, KValue opti
     if (!what->argv || !read_environment(what, options, function) ||
         !plugin_option_text(options, function, "cwd", &cwd)) return false;
     if (!cwd) return true;
-    if (!plugin_path(ctx, cwd, folder, sizeof folder)) {
+    if (!kvm_path(kctx_vm(ctx), cwd, folder, sizeof folder)) {
         LOG_ERROR("%s: cwd is too long", function);
         return false;
     }
@@ -198,9 +191,9 @@ KFN_FUN(process_run) {
     (void)self;
     static const char NAME[] = "process.run";
     static const char* const OPTIONS[] = { "cwd", "env", "drop", "input", "timeout", NULL };
-    KValue options = kfn_arg(args, 1), input = plugin_option(options, "input");
+    KValue options = kfn_arg(args, 1), input = kfn_option(options, "input");
     double timeout = 0;
-    if (!plugin_allowed(ctx, NAME) || !plugin_options(options, NAME, OPTIONS) ||
+    if (!kfn_outside_daemon(ctx, NAME) || !plugin_options(options, NAME, OPTIONS) ||
         !plugin_option_number(options, NAME, "timeout", 0, MAX_TIMEOUT, &timeout)) return KV_NULL;
     if (!kv_is_null(input) && !dc_is_string(input)) {
         LOG_ERROR("%s: input must be a text", NAME);
@@ -229,7 +222,7 @@ KFN_FUN(process_run) {
         snprintf(c->error, sizeof c->error, "the program is ending");
         atomic_store(&c->done, true);
     }
-    return start_waiting(ctx, WAITER_SPEC(Run, waiting, "process.run"));
+    return waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Run, waiting, "process.run"));
 }
 
 // ---------------------------------------------------------------------------
@@ -250,10 +243,10 @@ KFN_FUN(process_start) {
     KValue options = kfn_arg(args, 1);
     const char* errors = "inherit";
     bool detach = false;
-    if (!plugin_allowed(ctx, NAME) || !plugin_options(options, NAME, OPTIONS) ||
+    if (!kfn_outside_daemon(ctx, NAME) || !plugin_options(options, NAME, OPTIONS) ||
         !plugin_option_text(options, NAME, "errors", &errors) ||
         !plugin_option_bool(options, NAME, "detach", &detach)) return KV_NULL;
-    if (detach && !kv_is_null(plugin_option(options, "errors"))) {
+    if (detach && !kv_is_null(kfn_option(options, "errors"))) {
         LOG_ERROR("%s: errors cannot be used with detach (its output is discarded)", NAME);
         return KV_NULL;
     }
@@ -273,7 +266,7 @@ KFN_FUN(process_start) {
         p = dc_tree_new();
         dc_dict_put(p, "id", kv_int(c->id));
         dc_dict_put(p, "pid", pid ? kv_int(pid) : KV_NULL);
-        plugin_put(p, "error", pid ? KV_NULL : dc_string_new(c->error));
+        kfn_put(p, "error", pid ? KV_NULL : dc_string_new(c->error));
     }
     child_release(c);
     return p;
@@ -282,7 +275,7 @@ KFN_FUN(process_start) {
 // El proceso del primer argumento en *c, o NULL si ya no está (cerrado, o no
 // arrancó). false, y lo dice, si no es lo que da process.start.
 static bool read_child(KContext* ctx, KValue args, const char* function, Child** c) {
-    if (!plugin_allowed(ctx, function)) return false;
+    if (!kfn_outside_daemon(ctx, function)) return false;
     KValue p = kfn_arg(args, 0), id = dc_is_dict(p) ? dc_dict_get(p, "id") : KV_NULL;
     double number = kv_is_number(id) ? kv_to_number(id) : -1;
     if (!(number >= 0 && number < 9e15) || (number > 0 && !child_known((int64_t)number))) {
@@ -345,7 +338,7 @@ KFN_FUN(process_ask) {
         waiting->ask = ask;
         ask_push(c, ask);
         child_release(c);
-        return start_waiting(ctx, WAITER_SPEC(Ask, waiting, "process.ask"));
+        return waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Ask, waiting, "process.ask"));
     }
     if (c) child_release(c);
     return KV_NULL;
@@ -393,7 +386,7 @@ KFN_FUN(process_stop) {
         return KV_NULL;
     }
     waiting->child = c;
-    return start_waiting(ctx, WAITER_SPEC(Stop, waiting, "process.stop"));
+    return waiter_start_wake(kctx_vm(ctx), WAITER_SPEC(Stop, waiting, "process.stop"));
 }
 
 KFN_ARGS(process_close) {

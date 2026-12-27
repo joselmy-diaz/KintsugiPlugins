@@ -41,9 +41,9 @@ static KValue file_value(const char* path) {
     if (stat(path, &info) != 0 || !S_ISREG(info.st_mode)) return KV_NULL;
     const char* slash = strrchr(path, '/');
     KValue file = dc_tree_new();
-    plugin_put(file, "id", dc_string_new(path));
-    plugin_put(file, "name", dc_string_new(slash ? slash + 1 : path));
-    plugin_put(file, "size", kv_double((double)info.st_size));
+    kfn_put(file, "id", dc_string_new(path));
+    kfn_put(file, "name", dc_string_new(slash ? slash + 1 : path));
+    kfn_put(file, "size", kv_double((double)info.st_size));
     return file;
 }
 
@@ -101,7 +101,7 @@ static bool is_type(const char* text) {
 }
 
 static bool read_types(KValue options, const char* function, DialogOptions* out) {
-    KValue types = plugin_option(options, "types");
+    KValue types = kfn_option(options, "types");
     if (kv_is_null(types)) return true;
     bool ok = dc_is_array(types) && dc_array_len(types) <= DIALOG_MAX_TYPES;
     for (uint32_t i = 0; ok && i < dc_array_len(types); i++) {
@@ -134,17 +134,13 @@ static KValue start(KContext* ctx, const char* function, const DialogOptions* di
         Pick_cleanup_wrapper(pick);
         return KV_NULL;
     }
-    WaiterSpec spec = WAITER_SPEC(Pick, pick, function);
-    spec.vm = kctx_vm(ctx);
-    spec.has_fd = true;
-    spec.fd = pick->dialog.fd;
-    return waiter_start_spec(&spec);
+    return waiter_start_fd(kctx_vm(ctx), WAITER_SPEC(Pick, pick, function), pick->dialog.fd);
 }
 
 static KValue choose(KContext* ctx, const char* function, KValue options, bool many) {
     static const char* const NAMES[] = { "title", "types", NULL };
     DialogOptions dialog = { .title = many ? "Choose files" : "Choose a file", .many = many };
-    if (!plugin_allowed(ctx, function) || !plugin_options(options, function, NAMES) ||
+    if (!kfn_outside_daemon(ctx, function) || !plugin_options(options, function, NAMES) ||
         !plugin_option_text(options, function, "title", &dialog.title) || !read_types(options, function, &dialog)) return KV_NULL;
     return start(ctx, function, &dialog, NULL, 0);
 }
@@ -176,7 +172,7 @@ KFN_FUN(pick_save) {
     (void)self;
     const char* name = kfn_text(args, 0);
     KValue text = kfn_arg(args, 1);
-    if (!plugin_allowed(ctx, "pick.save")) return KV_FALSE;
+    if (!kfn_outside_daemon(ctx, "pick.save")) return KV_FALSE;
     if (!name || !*name || strchr(name, '/') || strlen(name) > 255) {
         LOG_ERROR("pick.save: give a name for the file, without folders");
         return KV_FALSE;
@@ -195,7 +191,7 @@ KFN_FUN(pick_save) {
 
 // Un trozo del archivo elegido en *out (con malloc), o false (y lo dice).
 static bool read_part(KContext* ctx, KValue args, const char* function, double from, double size, char** out, size_t* length) {
-    if (!plugin_allowed(ctx, function)) return false;
+    if (!kfn_outside_daemon(ctx, function)) return false;
     KValue file = kfn_arg(args, 0), id = dc_is_dict(file) ? dc_dict_get(file, "id") : KV_NULL;
     if (!dc_is_string(id)) {
         LOG_ERROR("%s: give a file from pick.file or pick.files", function);
@@ -256,7 +252,6 @@ KFN_ARGS(pick_base64) {
 KFN_DESC(pick_base64) { return "The bytes of a chosen file, or size of them after from, in base64 (await)"; }
 KFN_FUN(pick_base64) {
     (void)self;
-    static const char LETTERS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     KValue from = kfn_arg(args, 1), size = kfn_arg(args, 2);
     double start_at = kv_is_number(from) ? kv_to_number(from) : 0, count = kv_is_number(size) ? kv_to_number(size) : -1;
     if (!(start_at >= 0 && start_at < 9e15) || (kv_is_number(size) && !(count >= 0))) {
@@ -266,18 +261,8 @@ KFN_FUN(pick_base64) {
     char* data = NULL;
     size_t length = 0;
     if (!read_part(ctx, args, "pick.base64", (double)(uint64_t)start_at, count, &data, &length)) return KV_NULL;
-    char* out = malloc((length + 2) / 3 * 4 + 1);
-    size_t at = 0;
-    for (size_t i = 0; out && i < length; i += 3) {
-        unsigned b = (unsigned)(unsigned char)data[i] << 16;
-        if (i + 1 < length) b |= (unsigned)(unsigned char)data[i + 1] << 8;
-        if (i + 2 < length) b |= (unsigned char)data[i + 2];
-        out[at++] = LETTERS[b >> 18];
-        out[at++] = LETTERS[b >> 12 & 63];
-        out[at++] = i + 1 < length ? LETTERS[b >> 6 & 63] : '=';
-        out[at++] = i + 2 < length ? LETTERS[b & 63] : '=';
-    }
-    KValue text = out ? dc_string_new_len(out, at) : KV_NULL;
+    char* out = base64_encode(data, length);
+    KValue text = out ? dc_string_new(out) : KV_NULL;
     free(out);
     free(data);
     return text;

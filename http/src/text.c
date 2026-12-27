@@ -157,7 +157,6 @@ KFN_ARGS(http_token) {
 KFN_DESC(http_token) { return "Random bytes of the system as a text for a key or a cookie (base64url)"; }
 KFN_FUN(http_token) {
     (void)ctx; (void)self;
-    static const char LETTERS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     KValue given = kfn_arg(args, 0);
     double number = kv_is_number(given) ? kv_to_number(given) : 0;
     if (!(number >= 1 && number <= MAX_TOKEN) || number != (double)(size_t)number) {
@@ -175,16 +174,14 @@ KFN_FUN(http_token) {
         }
         got += (size_t)n;
     }
-    char out[MAX_TOKEN / 3 * 4 + 8];
-    size_t at = 0;
-    unsigned held = 0;
-    int bits = 0;
-    for (size_t i = 0; i < bytes; i++) {
-        held = (held << 8 | raw[i]) & 0xffff;
-        for (bits += 8; bits >= 6; bits -= 6) out[at++] = LETTERS[held >> (bits - 6) & 63];
-    }
-    if (bits) out[at++] = LETTERS[held << (6 - bits) & 63];
-    return dc_string_new_len(out, at);
+    // Lo que no vale en una url, con las letras de base64url y sin los '='.
+    char* out = base64_encode(raw, bytes);
+    if (!out) return KV_NULL;
+    out[strcspn(out, "=")] = '\0';
+    for (char* c = out; *c; c++) *c = *c == '+' ? '-' : *c == '/' ? '_' : *c;
+    KValue text = dc_string_new(out);
+    free(out);
+    return text;
 }
 
 KFN_ARGS(http_same) {

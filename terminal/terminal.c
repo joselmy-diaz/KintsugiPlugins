@@ -37,6 +37,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -701,27 +702,15 @@ static bool start_process(Session *s, const char *command, const char *cwd) {
 
 // ---------------------------------------------------------------- sesiones
 
-static bool allowed(KContext *ctx, const char *what) {
-    KvmInfo info;
-    kvm_info(kctx_vm(ctx), &info);
-    if (!info.in_daemon) return true;
-    LOG_ERROR("terminal.%s: terminal is not available to scripts installed in the daemon", what);
-    return false;
-}
-
-static int number_or(KValue value, int fallback) {
-    if (!kv_is_number(value)) return fallback;
-    double number = kv_to_number(value);
-    return number > 1e6 ? 1000000 : (number < -1e6 ? -1000000 : (int)number);
-}
-
-static int clamp_int(int value, int low, int high) {
-    return value < low ? low : (value > high ? high : value);
+// El número entre low y high; `fallback` si no es un número.
+static int number_in(KValue value, int fallback, int low, int high) {
+    double number = kv_number_or(value, fallback);
+    return number >= high ? high : number > low ? (int)number : low;
 }
 
 // La sesión del id (con el candado tomado), o NULL.
 static Session *find(KValue id, const char *what) {
-    int n = number_or(id, -1);
+    int n = number_in(id, -1, -1, INT_MAX);
     for (int i = 0; i < MAX_SESSIONS; i++) {
         if (sessions[i] && sessions[i]->id == n) return sessions[i];
     }
@@ -739,15 +728,11 @@ KFN_DESC(terminal_open) {
 }
 KFN_FUN(terminal_open) {
     (void)self;
-    if (!allowed(ctx, "open")) return KV_NULL;
+    if (!kfn_outside_daemon(ctx, "terminal.open")) return KV_NULL;
     KValue options = kfn_arg(args, 0);
-    bool dict = dc_is_dict(options);
-    KValue command_value = dict ? dc_dict_get(options, "command") : KV_NULL;
-    KValue cwd_value = dict ? dc_dict_get(options, "cwd") : KV_NULL;
-    int cols = clamp_int(number_or(dict ? dc_dict_get(options, "cols") : KV_NULL, 80), 2, MAX_COLS);
-    int rows = clamp_int(number_or(dict ? dc_dict_get(options, "rows") : KV_NULL, 24), 2, MAX_ROWS);
-    int history = clamp_int(number_or(dict ? dc_dict_get(options, "history") : KV_NULL, DEFAULT_HISTORY), 0,
-                            MAX_HISTORY);
+    int cols = number_in(kfn_option(options, "cols"), 80, 2, MAX_COLS);
+    int rows = number_in(kfn_option(options, "rows"), 24, 2, MAX_ROWS);
+    int history = number_in(kfn_option(options, "history"), DEFAULT_HISTORY, 0, MAX_HISTORY);
 
     Session *s = calloc(1, sizeof *s);
     if (!s) return KV_NULL;
@@ -761,9 +746,7 @@ KFN_FUN(terminal_open) {
     }
     s->screen = s->main;
     reset_state(s);
-    const char *command = dc_is_string(command_value) ? dc_string_chars(command_value) : NULL;
-    const char *cwd = dc_is_string(cwd_value) ? dc_string_chars(cwd_value) : NULL;
-    if (!start_process(s, command, cwd)) {
+    if (!start_process(s, kfn_option_text(options, "command"), kfn_option_text(options, "cwd"))) {
         session_free(s);
         return KV_NULL;
     }
@@ -864,10 +847,8 @@ KFN_FUN(terminal_key) {
     if (dc_is_string(event)) {
         key = dc_string_chars(event);
     } else if (dc_is_dict(event)) {
-        KValue v = dc_dict_get(event, "key");
-        key = dc_is_string(v) ? dc_string_chars(v) : NULL;
-        v = dc_dict_get(event, "text");
-        text = dc_is_string(v) ? dc_string_chars(v) : NULL;
+        key = kfn_option_text(event, "key");
+        text = kfn_option_text(event, "text");
         ctrl = kv_is_true(dc_dict_get(event, "ctrl"));
         shift = kv_is_true(dc_dict_get(event, "shift"));
         alt = kv_is_true(dc_dict_get(event, "alt"));
@@ -1029,8 +1010,6 @@ KFN_DESC(terminal_screen) {
 KFN_FUN(terminal_screen) {
     (void)self;
     (void)ctx;
-    KValue options = kfn_arg(args, 1);
-    int scroll = dc_is_dict(options) ? number_or(dc_dict_get(options, "scroll"), 0) : 0;
     pthread_mutex_lock(&lock);
     Session *s = find(kfn_arg(args, 0), "screen");
     if (!s) {
@@ -1038,8 +1017,7 @@ KFN_FUN(terminal_screen) {
         return KV_NULL;
     }
     pump(s);
-    if (s->alt_active) scroll = 0;
-    scroll = clamp_int(scroll, 0, s->history_count);
+    int scroll = s->alt_active ? 0 : number_in(kfn_option(kfn_arg(args, 1), "scroll"), 0, 0, s->history_count);
     Buffer b = { 0 };
     for (int y = 0; y < s->rows; y++) {
         int line = y - scroll;   // < 0: del historial
@@ -1082,9 +1060,7 @@ KFN_FUN(terminal_info) {
     KValue info = dc_tree_new();
     dc_dict_put(info, "alive", kv_bool(s->alive));
     dc_dict_put(info, "exit_code", s->alive ? KV_NULL : kv_int(s->exit_code));
-    KValue title = dc_string_new(s->title);
-    dc_dict_put(info, "title", title);
-    dc_release(title);
+    kfn_put(info, "title", dc_string_new(s->title));
     dc_dict_put(info, "cols", kv_int(s->cols));
     dc_dict_put(info, "rows", kv_int(s->rows));
     dc_dict_put(info, "cursor_row", kv_int(s->cy));
@@ -1126,8 +1102,8 @@ KFN_FUN(terminal_resize) {
         pthread_mutex_unlock(&lock);
         return kv_bool(false);
     }
-    int cols = clamp_int(number_or(kfn_arg(args, 1), s->cols), 2, MAX_COLS);
-    int rows = clamp_int(number_or(kfn_arg(args, 2), s->rows), 2, MAX_ROWS);
+    int cols = number_in(kfn_arg(args, 1), s->cols, 2, MAX_COLS);
+    int rows = number_in(kfn_arg(args, 2), s->rows, 2, MAX_ROWS);
     bool ok = true;
     if (cols != s->cols || rows != s->rows) {
         pump(s);
