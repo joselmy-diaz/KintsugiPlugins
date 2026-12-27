@@ -30,7 +30,8 @@ learn.train: a neuron with the code "sin(sum)" cannot learn
 results: 0
 W
 [ $fails -eq 0 ] || cat "$TMP/out"
+# Salir cuesta ~7 s con TSan (abrir la gráfica); sin cortarlo, tardaría mucho más de 20.
 start=$(date +%s)
 timeout 20 "$CTL" "$TMP/leave.pz" > "$TMP/out" 2>&1; r=$?
-[ $r -eq 0 ] && [ $(($(date +%s) - start)) -lt 8 ] && ! bad || { echo "FAIL leaving halfway ($r)"; cat "$TMP/out"; fails=1; }
+[ $r -eq 0 ] && [ $(($(date +%s) - start)) -lt 15 ] && ! bad || { echo "FAIL leaving halfway ($r)"; cat "$TMP/out"; fails=1; }
 exit $fails
