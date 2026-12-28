@@ -36,6 +36,10 @@ typedef struct Conn {
     int             action;     // con lock
     bool            answered;   // con lock
     Reply           reply;      // con lock
+    bool            streaming;  // con lock: la respuesta sigue abierta (conn_open)
+    bool            finished;   // con lock: conn_finish
+    bool            left;       // con lock: ya no hay a quién mandar
+    Bytes           out;        // con lock: por mandar
     struct Conn*    next;
 } Conn;
 
@@ -59,6 +63,12 @@ Conn* net_take(void);
 
 /** Contesta. false si ya se contestó o el cliente se fue. */
 bool conn_answer(Conn* c, Reply* reply);
+/** Contesta con `reply` y la deja abierta: lo demás, con conn_send. */
+bool conn_open(Conn* c, Reply* reply);
+/** Más texto para una abierta. false si no lo está, el cliente se fue o no lee y se acumula. */
+bool conn_send(Conn* c, const char* data, size_t length);
+/** Cierra una abierta tras mandar lo que quede. false si no lo estaba. */
+bool conn_finish(Conn* c);
 /** Una respuesta corta de texto. */
 bool conn_answer_text(Conn* c, int status, const char* text);
 bool conn_answered(Conn* c);

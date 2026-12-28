@@ -129,6 +129,22 @@ check("one server at a time", s == 200 and p.said("NESTED true"), s)
 s, h, b = get(p, "/big")
 check("a large answer", len(b) == 8 << 20, len(b))
 
+# Respuestas abiertas
+c = connect(p); c.sendall(b"GET /open HTTP/1.1\r\nHost: x\r\n\r\n"); begin = time.time(); got = b""
+while b"one," not in got and time.time() - begin < 5: got += c.recv(4096)
+check("the first part does not wait for the rest", b" 201 " in got and b"text/event-stream" in got and b"Content-Length" not in got and b"two" not in got, got)
+got += answer(c)
+check("an open answer", got.endswith(b"\r\n\r\none,two"), got)
+check("opened once and closed once", p.said("OPEN true false false true") and p.said("CLOSE true true false false"), p.lines[-3:])
+check("HEAD of an open answer", get(p, "/open-end", "HEAD")[::2] == (200, b""))
+check("it closes when the handler ends", len(get(p, "/open-end")[2]) == 8 << 20)
+check("and when it fails", get(p, "/open-fails")[2] == b"some")
+c = connect(p); c.sendall(b"GET /open-left HTTP/1.1\r\nHost: x\r\n\r\n"); c.recv(4096); c.close()
+check("send says that the client left", p.said("LEFT true", 8), p.lines[-3:])
+c = connect(p); c.sendall(b"GET /open-full HTTP/1.1\r\nHost: x\r\n\r\n")
+check("a client that does not read", p.said("FULL true ", 8) and [x for x in p.lines if x.startswith("FULL")][0].endswith("false"), p.lines[-3:]); c.close()
+check("open and send: badly written", get(p, "/open-bad")[0] == 200 and p.said("BAD true true true false false"), p.lines[-3:])
+
 # --- Cuerpos
 s, h, b = get(p, "/body", "POST", body=PNG)
 check("a body with zero bytes", s == 200 and b == PNG, (s, len(b)))

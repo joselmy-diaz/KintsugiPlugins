@@ -1,0 +1,7 @@
+!# import "watch"
+watch.changes(null);
+watch.changes([]);
+watch.changes("a", {since: "yesterday"});
+watch.changes("a", {timeout: -1});
+watch.changes("a", {tiemout: 1});
+console.log("end");

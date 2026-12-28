@@ -79,6 +79,10 @@ http.serve({port: 8090, on_start: s => { console.log("http://127.0.0.1:" + s.por
 | `http.respond(r, {status, headers, body})` | Contesta. `false` si ya se contestó o el cliente se fue |
 | `http.send_file(r, path, {root, headers, status})` | Contesta con un archivo. `false`, sin contestar, si no está o no se puede dar |
 
+| `http.open(r, {status, headers})` | Contesta y deja la respuesta abierta (abajo). `false` si ya se contestó o el cliente se fue |
+| `http.send(r, text)` | Manda más de una abierta. `false` si el cliente se fue, o si no lee y hay 8 MB esperando |
+| `http.close(r)` | La cierra tras mandar lo que quede. También se cierra sola cuando acaba `handler` |
+
 | Opción de `serve` | Por defecto | |
 |---|---|---|
 | `host` | `"127.0.0.1"` | Dónde escucha (`"0.0.0.0"`, toda la red) |
@@ -110,6 +114,22 @@ http.serve({port: 8090, on_start: s => { console.log("http://127.0.0.1:" + s.por
   de fuera puede apuntar a 127.0.0.1).
 - Un segundo Ctrl+C termina el programa aunque `handler` no vuelva. Uno por
   programa; no está en los scripts del demonio.
+
+### Una respuesta abierta
+
+Para avisar a una página (Server-Sent Events) o dar algo largo a medida que se hace:
+
+```js
+if (r.path == "/clock") {
+    http.open(r, {headers: {"Content-Type": "text/event-stream"}});
+    while (http.send(r, "data: " + clock() + "\n\n")) { await wait(1); }
+    return;                                  // el cliente se fue
+}
+```
+
+Que el cliente se fue se sabe al mandarle algo: si no hay nada que decir, manda de vez en cuando una línea
+vacía (`":\n\n"` en `text/event-stream`). Cada una ocupa una de las 512 conexiones. A un `HEAD` solo le llega
+la cabecera, y `send` da `false`.
 
 | Textos | |
 |---|---|

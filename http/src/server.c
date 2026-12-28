@@ -230,6 +230,7 @@ static void after_call(Server* s, size_t at, VmTask* task) {
     }
     if (call->conn) {
         conn_answer_text(call->conn, 500, "internal error\n");   // nada si ya contestó
+        conn_finish(call->conn);
         conn_release(call->conn);
     }
     s->calls[at] = s->calls[--s->count];
@@ -340,6 +341,7 @@ static void loop(Server* s) {
         vm_task_free(call->task);
         if (!call->conn) continue;
         conn_answer_text(call->conn, 503, "the server is stopping\n");
+        conn_finish(call->conn);
         conn_release(call->conn);
     }
     free(s->calls);
@@ -561,6 +563,76 @@ KFN_FUN(http_respond) {
     }
     bytes_free(&headers);
     return kv_bool(ok);
+}
+
+// ---------------------------------------------------------------------------
+// Respuestas que se quedan abiertas
+// ---------------------------------------------------------------------------
+
+KFN_ARGS(http_open) {
+    Args* a = argsNew(2);
+    argAdd(a, "request", ARG_ANY, KV_NULL);
+    argAdd(a, "options", ARG_ANY, KV_FALSE);
+    return a;
+}
+KFN_DESC(http_open) { return "Answers a request and leaves the answer open for http.send ({status, headers}); false if it was already answered or the client left"; }
+KFN_FUN(http_open) {
+    (void)self;
+    static const char* const NAMES[] = { "status", "headers", NULL };
+    Conn* c;
+    KValue options = kfn_arg(args, 1);
+    if (!find_conn(ctx, kfn_arg(args, 0), "http.open", &c) || !plugin_options(options, "http.open", NAMES)) return KV_NULL;
+    int status = 200;
+    Bytes headers = {0};
+    HeaderWriter w = { .function = "http.open", .out = &headers, .ok = true };
+    Reply reply = { .file = -1 };
+    bool ok = read_options(ctx, options, &w, &status);
+    if (ok && (status == 204 || status == 304)) {
+        LOG_ERROR("http.open: a %d has no body", status);
+        ok = false;
+    }
+    if (!ok) {
+        bytes_free(&headers);
+        return KV_NULL;
+    }
+    ok = c && write_head(&reply.head, status, w.type ? NULL : "text/plain; charset=utf-8", NULL, -1, &headers);
+    if (!ok) reply_free(&reply);
+    else if (strcmp(c->request.method, "HEAD") == 0) ok = conn_answer(c, &reply);
+    else ok = conn_open(c, &reply);
+    bytes_free(&headers);
+    return kv_bool(ok);
+}
+
+KFN_ARGS(http_send) {
+    Args* a = argsNew(2);
+    argAdd(a, "request", ARG_ANY, KV_NULL);
+    argAdd(a, "text", ARG_ANY, KV_NULL);
+    return a;
+}
+KFN_DESC(http_send) { return "Sends more text of an answer left open with http.open; false if the client left or does not read"; }
+KFN_FUN(http_send) {
+    (void)self;
+    Conn* c;
+    KValue text = kfn_arg(args, 1);
+    if (!find_conn(ctx, kfn_arg(args, 0), "http.send", &c)) return KV_NULL;
+    if (!dc_is_string(text)) {
+        LOG_ERROR("http.send: give a text (for an object, to_json(object))");
+        return KV_NULL;
+    }
+    return kv_bool(c && conn_send(c, dc_string_chars(text), dc_string_len(text)));
+}
+
+KFN_ARGS(http_close) {
+    Args* a = argsNew(1);
+    argAdd(a, "request", ARG_ANY, KV_NULL);
+    return a;
+}
+KFN_DESC(http_close) { return "Closes an answer left open with http.open, after sending what is left; false if it was not open"; }
+KFN_FUN(http_close) {
+    (void)self;
+    Conn* c;
+    if (!find_conn(ctx, kfn_arg(args, 0), "http.close", &c)) return KV_NULL;
+    return kv_bool(c && conn_finish(c));
 }
 
 // ---------------------------------------------------------------------------

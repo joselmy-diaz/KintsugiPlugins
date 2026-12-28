@@ -1,0 +1,50 @@
+!# import "watch"
+!# import "fs"
+!# import "process"
+var failed = 0, checks = 0;
+function check(name, good) { checks = checks + 1; if (!good) { failed = failed + 1; console.log("FAIL " + name); } }
+function names(list) { return list == null ? "null" : list.map(p => p.split("/").slice(-1)[0]).join(","); }
+// Otro programa, como un editor: mientras, aquí se espera.
+function later(command) { process.start(["sh", "-c", "sleep 0.2; " + command], {cwd: fs.dir()}); }
+
+fs.mkdir("d"); fs.write("d/a.txt", "1"); fs.write("d/b.txt", "1"); fs.write("d/other.txt", "1");
+var w = watch.changes(["d/a.txt", "d/b.txt"], {timeout: 5});
+later("echo 2 > d/b.txt");
+check("one that changes", names(await w) == "b.txt");
+
+w = watch.changes("d/a.txt", {timeout: 0.6});
+later("echo 2 > d/other.txt");
+check("another file of the folder is not a change", names(await w) == "");
+
+w = watch.changes("d/new.txt", {timeout: 5});
+later("echo x > d/new.txt");
+check("one that did not exist", names(await w) == "new.txt");
+
+w = watch.changes("d/a.txt", {timeout: 5});
+later("echo 3 > d/t; mv d/t d/a.txt");
+check("another one put on top", names(await w) == "a.txt");
+
+w = watch.changes("d/a.txt", {timeout: 5});
+later("rm d/a.txt");
+check("removed", names(await w) == "a.txt");
+
+w = watch.changes("d", {timeout: 5});
+later("echo x > d/inside.txt");
+check("something in a folder", names(await w) == "d");
+
+w = watch.changes("link.txt", {timeout: 5});
+later("echo 2 > away/target.txt");
+check("where a link goes", names(await w) == "link.txt");
+
+await wait(0.05);
+var before = watch.now();
+await wait(0.05);
+check("nothing since then", names(await watch.changes("d/b.txt", {since: before, timeout: 0.2})) == "");
+fs.write("d/b.txt", "3");
+check("what changed before asking", names(await watch.changes(["d/b.txt", "d/other.txt"], {since: before, timeout: 5})) == "b.txt");
+check("since fs.info", names(await watch.changes("d/b.txt", {since: fs.info("d/b.txt").modified, timeout: 0.2})) == "");
+check("a folder that is not there", await watch.changes("none/a.txt", {timeout: 0.2}) == null);
+
+var stopped = watch.changes("d/b.txt");
+cancel(stopped);
+console.log((failed ? "FAIL " : "ok ") + checks + " checks");

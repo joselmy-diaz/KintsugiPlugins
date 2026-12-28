@@ -24,6 +24,7 @@
 #define LINGER_MS   1000     // para que lea la respuesta antes de cerrar
 #define GRACE_MS    2000     // al parar, para lo que se está mandando
 #define CHECK_MS    250      // leyendo un cuerpo: ¿ya se contestó sin él?
+#define MAX_PENDING (8 * 1024 * 1024)   // de una respuesta abierta, sin que el cliente lo lea
 #define STACK       (512 * 1024)
 
 enum { ACT_NONE, ACT_READ, ACT_SEND, ACT_DROP };
@@ -171,12 +172,13 @@ void conn_release(Conn* c) {
     request_free(&c->request);
     bytes_free(&c->body);
     reply_free(&c->reply);
+    bytes_free(&c->out);
     pthread_mutex_destroy(&c->lock);
     pthread_cond_destroy(&c->changed);
     free(c);
 }
 
-bool conn_answer(Conn* c, Reply* reply) {
+static bool give_answer(Conn* c, Reply* reply, bool open) {
     pthread_mutex_lock(&c->lock);
     bool ok = !c->answered;
     if (ok) {
@@ -188,12 +190,39 @@ bool conn_answer(Conn* c, Reply* reply) {
         c->action = ok ? ACT_SEND : ACT_DROP;
         if (ok) {
             c->reply = *reply;
+            c->streaming = open;
             *reply = (Reply){ .file = -1 };
         }
         pthread_cond_signal(&c->changed);
     }
     pthread_mutex_unlock(&c->lock);
     reply_free(reply);
+    return ok;
+}
+
+bool conn_answer(Conn* c, Reply* reply) { return give_answer(c, reply, false); }
+bool conn_open(Conn* c, Reply* reply) { return give_answer(c, reply, true); }
+
+bool conn_send(Conn* c, const char* data, size_t length) {
+    pthread_mutex_lock(&c->lock);
+    bool ok = c->streaming && !c->finished && !c->left;
+    if (ok) {
+        // Una respuesta abierta la cierra el cliente: que cerrara solo su mitad ya es irse.
+        struct pollfd p = { .fd = c->fd, .events = POLLRDHUP };
+        c->left = poll(&p, 1, 0) > 0 && (p.revents & (POLLERR | POLLHUP | POLLRDHUP));
+        ok = !c->left && c->out.length + length <= MAX_PENDING && bytes_add(&c->out, data, length);
+        pthread_cond_signal(&c->changed);
+    }
+    pthread_mutex_unlock(&c->lock);
+    return ok;
+}
+
+bool conn_finish(Conn* c) {
+    pthread_mutex_lock(&c->lock);
+    bool ok = c->streaming && !c->finished;
+    c->finished = c->finished || c->streaming;
+    pthread_cond_signal(&c->changed);
+    pthread_mutex_unlock(&c->lock);
     return ok;
 }
 
@@ -286,6 +315,25 @@ static bool hand_over(Conn* c) {
     return ok;
 }
 
+// Manda lo que va dando el script hasta conn_finish, o hasta que el cliente se va.
+static void send_stream(Conn* c) {
+    for (;;) {
+        pthread_mutex_lock(&c->lock);
+        while (!c->out.length && !c->finished && !c->left) pthread_cond_wait(&c->changed, &c->lock);
+        Bytes part = c->out;
+        c->out = (Bytes){0};
+        bool left = c->left;
+        pthread_mutex_unlock(&c->lock);
+        bool ok = !left && part.length && send_bytes(c->fd, part.data, part.length, 0);
+        bytes_free(&part);
+        if (ok) continue;
+        pthread_mutex_lock(&c->lock);
+        c->left = true;
+        pthread_mutex_unlock(&c->lock);
+        return;
+    }
+}
+
 static void answer_when_told(Conn* c) {
     for (;;) {
         pthread_mutex_lock(&c->lock);
@@ -293,7 +341,13 @@ static void answer_when_told(Conn* c) {
         int action = c->action;
         c->action = ACT_NONE;
         pthread_mutex_unlock(&c->lock);
-        if (action == ACT_SEND) send_reply(c->fd, &c->reply);
+        if (action == ACT_SEND) {
+            send_reply(c->fd, &c->reply);
+            pthread_mutex_lock(&c->lock);
+            bool open = c->streaming;
+            pthread_mutex_unlock(&c->lock);
+            if (open) send_stream(c);
+        }
         if (action != ACT_READ) break;
         if (read_body(c)) {
             atomic_store(&c->body_state, BODY_READY);

@@ -1,4 +1,4 @@
-# Plugins de Kintsugi que no son parte del lenguaje: terminal, pick, process, dbus, http y learn.
+# Plugins de Kintsugi que no son parte del lenguaje: terminal, pick, process, watch, dbus, http y learn.
 # Cada carpeta es un plugin suelto; se compilan con el SDK de Kintsugi
 # (docs/vm/SDK.md): -DKintsugi_DIR=carpeta de compilación de Kintsugi, o el instalado.
 cmake_minimum_required(VERSION 3.14)
@@ -28,6 +28,7 @@ endfunction()
 add_subdirectory(terminal)
 add_subdirectory(pick)
 add_subdirectory(process)
+add_subdirectory(watch)
 if(PkgConfig_FOUND)
     pkg_check_modules(DBUS QUIET IMPORTED_TARGET dbus-1)
     pkg_check_modules(CURL QUIET IMPORTED_TARGET libcurl>=7.85)

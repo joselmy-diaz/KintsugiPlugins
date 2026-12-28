@@ -32,6 +32,19 @@ function handler(r) {
     if (p == "/empty") { http.respond(r, {status: 204, body: "no"}); return; }
     if (p == "/gone") { await wait(0.5); console.log("GONE", http.respond(r, {body: "x"})); return; }
     if (p == "/big") { http.respond(r, {body: big}); return; }
+    if (p == "/open") {
+        var first = http.open(r, {status: 201, headers: {"Content-Type": "text/event-stream"}});
+        console.log("OPEN", first, http.open(r), http.respond(r, {body: "no"}), http.send(r, "one,"));
+        await wait(0.4);
+        console.log("CLOSE", http.send(r, "two"), http.close(r), http.send(r, "three"), http.close(r));
+        return;
+    }
+    if (p == "/open-end") { http.open(r); http.send(r, big); return; }
+    if (p == "/open-fails") { http.open(r); http.send(r, "some"); throw "on purpose, open"; }
+    if (p == "/open-left") { http.open(r); var n = 0; while (http.send(r, ".") && n < 100) { n = n + 1; await wait(0.05); } console.log("LEFT", n < 100); return; }
+    if (p == "/open-full") { http.open(r); console.log("FULL", http.send(r, big), http.send(r, big), http.send(r, big)); return; }
+    if (p == "/open-forever") { http.open(r); http.send(r, "x"); await wait(600); return; }
+    if (p == "/open-bad") { console.log("BAD", http.open(r, {body: "x"}) == null, http.open(r, {status: 204}) == null, http.send(r, 3) == null, http.send(r, "x"), http.close(r)); http.respond(r); return; }
     if (p == "/custom") { http.send_file(r, "files/a.png", {root: "files", status: 404, headers: {"Content-Type": "text/x", "Cache-Control": "no-store"}}); return; }
     if (p == "/fifo") { http.respond(r, {body: "" + http.send_file(r, "files/pipe")}); return; }
     if (p == "/out") { http.respond(r, {body: "" + http.send_file(r, "secret.txt", {root: "files"})}); return; }
