@@ -1,4 +1,4 @@
-# Plugins de Kintsugi que no son parte del lenguaje: terminal, pick, process, watch, dbus, http y learn.
+# Plugins de Kintsugi que no son parte del lenguaje: terminal, pick, process, watch, dbus, http, picture, sqlite y learn.
 # Cada carpeta es un plugin suelto; se compilan con el SDK de Kintsugi
 # (docs/vm/SDK.md): -DKintsugi_DIR=carpeta de compilación de Kintsugi, o el instalado.
 cmake_minimum_required(VERSION 3.14)
@@ -32,6 +32,8 @@ add_subdirectory(watch)
 if(PkgConfig_FOUND)
     pkg_check_modules(DBUS QUIET IMPORTED_TARGET dbus-1)
     pkg_check_modules(CURL QUIET IMPORTED_TARGET libcurl>=7.85)
+    pkg_check_modules(SQLITE QUIET IMPORTED_TARGET sqlite3>=3.37)
+    pkg_check_modules(PICTURE QUIET IMPORTED_TARGET libjpeg libpng libwebp)
 endif()
 if(DBUS_FOUND)
     add_subdirectory(dbus)
@@ -42,6 +44,17 @@ if(CURL_FOUND)
     add_subdirectory(http)
 else()
     message(STATUS "Sin libcurl (7.85 o posterior): el plugin http no se compila")
+endif()
+if(PICTURE_FOUND)
+    find_package(Threads REQUIRED)
+    add_subdirectory(picture)
+else()
+    message(STATUS "Sin libjpeg, libpng y libwebp: el plugin picture no se compila")
+endif()
+if(SQLITE_FOUND)
+    add_subdirectory(sqlite)
+else()
+    message(STATUS "Sin SQLite (3.37 o posterior): el plugin sqlite no se compila")
 endif()
 find_package(Vulkan QUIET)   # solo las cabeceras: libvulkan se abre al usarla
 if(Vulkan_INCLUDE_DIRS)

@@ -1,0 +1,4 @@
+# Lo que el compilador de Kintsugi sabe de este plugin (docs/vm/SDK.md).
+module sqlite
+# Vale en un módulo que solo ve sus carpetas (kintsugictl module).
+confined yes

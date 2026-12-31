@@ -1,0 +1,6 @@
+kintsugi_add_plugin(picture src/picture.c src/pixels.c)
+target_link_libraries(picture PRIVATE PkgConfig::PICTURE Threads::Threads m)
+plugin_test(Picture 60 sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh ${Kintsugi_CTL} ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_executable(picture_pixels_test tests/pixels_test.c src/pixels.c)
+target_link_libraries(picture_pixels_test PRIVATE PkgConfig::PICTURE m)
+add_test(NAME PicturePixels COMMAND picture_pixels_test ${CMAKE_CURRENT_SOURCE_DIR}/tests)

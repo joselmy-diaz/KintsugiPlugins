@@ -1,0 +1,40 @@
+!# import "picture"
+!# import "fs"
+var failed = 0, checks = 0;
+function check(name, good) { checks = checks + 1; if (!good) { failed = failed + 1; console.log("FAIL " + name); } }
+function shape(o) { return o == null ? "null" : o.kind + " " + o.width + "x" + o.height; }
+
+check("a png", shape(picture.info("half.png")) == "png 400x200");
+check("a photo of a phone, as it is seen", shape(picture.info("phone.jpg")) == "jpeg 160x320");
+check("the size that it says", shape(picture.info("bomb.png")) == "png 60000x60000");
+check("not a picture", picture.info("picture_test.pz") == null && picture.info("nothing.png") == null && picture.info(".") == null);
+
+var r = await picture.resize("half.png", "half-100.webp", {width: 100});
+check("smaller: " + r, r.ok && r.width == 100 && r.height == 50 && r.error == null && r.size == fs.info("half-100.webp").size);
+check("it is webp", shape(picture.info("half-100.webp")) == "webp 100x50");
+r = await picture.resize("half.png", "box.webp", {width: 300, height: 30});
+check("it fits in both", r.width == 60 && r.height == 30);
+r = await picture.resize("half.png", "big.webp", {width: 4000});
+check("never larger", r.width == 400 && r.height == 200);
+r = await picture.resize("phone.jpg", "phone.webp", {height: 80, quality: 90});
+check("a photo stands up", r.width == 40 && r.height == 80);
+r = await picture.resize("phone.webp", "phone-2.webp", {height: 40});
+check("from webp", r.ok && r.width == 20);
+
+r = await picture.resize("bomb.png", "bomb.webp", {width: 10});
+check("a picture that says it is huge: " + r.error, !r.ok && r.error == "the picture is too large: 60000 x 60000" && !fs.exists("bomb.webp"));
+r = await picture.resize("half.png", "few.webp", {max_pixels: 79999});
+check("max_pixels", !r.ok && r.error == "the picture is too large: 400 x 200");
+fs.write("cut.jpg", "not a jpeg");
+check("something else", (await picture.resize("cut.jpg", "cut.webp")).error == "it is not a JPEG, PNG or WebP picture");
+check("a file that is not there", (await picture.resize("none.jpg", "cut.webp")).error == "No such file or directory");
+check("a folder that is not there", (await picture.resize("half.png", "away/a.webp", {width: 9})).error == "it could not be saved: No such file or directory");
+
+var all = ["1", "2", "3", "4", "5", "6"].map(n => picture.resize("half.png", "many-" + n + ".webp", {width: 50}));
+var good = 0;
+for (w in all) { if ((await w).ok) { good = good + 1; } }
+check("several at once", good == 6);
+check("nothing is left behind", fs.list(".").filter(f => f.name.includes(".webp.")).length == 0);
+cancel(picture.resize("half.png", "cancelled.webp", {width: 200}));
+picture.resize("half.png", "at-the-end.webp", {width: 200});
+if (failed == 0) { console.log("ok " + checks + " checks"); }

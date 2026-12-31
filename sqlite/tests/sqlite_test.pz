@@ -1,0 +1,42 @@
+!# import "sqlite"
+!# import "fs"
+var failed = 0, checks = 0;
+function check(name, good) { checks = checks + 1; if (!good) { failed = failed + 1; console.log("FAIL " + name); } }
+
+var db = sqlite.open("a.db");
+check("open", db != null && fs.exists("a.db"));
+check("tables", sqlite.script(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE, n REAL NOT NULL DEFAULT 0); CREATE TABLE u (t INTEGER NOT NULL REFERENCES t (id) ON DELETE CASCADE);").ok);
+var r = sqlite.run(db, "INSERT INTO t (name, n) VALUES (?, ?)", ["Ñandú 🦤", 1.5]);
+check("insert", r.ok && r.id == 1 && r.changes == 1 && r.rows.length == 0 && r.error == null);
+var row = sqlite.run(db, "SELECT * FROM t WHERE name = :name", {name: "Ñandú 🦤", other: 1}).rows[0];
+check("read", row.id == 1 && row.name == "Ñandú 🦤" && row.n == 1.5);
+r = sqlite.run(db, "SELECT :a AS a, :b AS b, :c AS c, :d AS d, :e AS e", {a: null, b: true, c: 9007199254740991, d: "", e: -0.25}).rows[0];
+check("values: " + to_json(r), r.a == null && r.b == 1 && r.c == 9007199254740991 && r.d == "" && r.e == -0.25);
+check("bytes", sqlite.run(db, "SELECT x'00ff10' AS b, x'' AS e").rows[0].b == "AP8Q");
+var evil = "x'; DROP TABLE t; --";
+check("a value is never SQL", sqlite.run(db, "INSERT INTO t (name) VALUES (?)", [evil]).ok && sqlite.run(db, "SELECT name FROM t WHERE id = 2").rows[0].name == evil);
+r = sqlite.run(db, "INSERT INTO t (name) VALUES (?)", [evil]);
+check("unique", !r.ok && r.code == "unique" && r.error.includes("t.name") && r.id == null);
+check("references", sqlite.run(db, "INSERT INTO u VALUES (99)").code == "constraint");
+sqlite.run(db, "INSERT INTO u VALUES (2)");
+check("select after a write changes nothing", sqlite.run(db, "SELECT 1").changes == 0);
+check("cascade", sqlite.run(db, "DELETE FROM t WHERE id = 2").changes == 1 && sqlite.run(db, "SELECT count(*) AS n FROM u").rows[0].n == 0);
+check("returning", sqlite.run(db, "UPDATE t SET n = n + 1 WHERE id = 1 RETURNING n").rows[0].n == 2.5);
+check("bad SQL", sqlite.run(db, "SELEC 1").error.includes("syntax error"));
+check("no SQL", !sqlite.run(db, " -- nothing").ok);
+check("two at once", sqlite.run(db, "SELECT 1; DELETE FROM t").error.includes("one statement") && sqlite.run(db, "SELECT 1; -- end").ok);
+
+sqlite.run(db, "BEGIN IMMEDIATE");
+sqlite.run(db, "DELETE FROM t");
+var other = sqlite.open("a.db", {timeout: 0});
+check("another one reads what was saved", sqlite.run(other, "SELECT count(*) AS n FROM t").rows[0].n == 1);
+check("and waits to write", sqlite.run(other, "DELETE FROM t").code == "busy");
+sqlite.run(db, "ROLLBACK");
+check("rollback", sqlite.run(db, "SELECT count(*) AS n FROM t").rows[0].n == 1);
+var only = sqlite.open("a.db", {readonly: true});
+check("read only", sqlite.run(only, "SELECT name FROM t").rows.length == 1 && !sqlite.run(only, "DELETE FROM t").ok);
+check("close", sqlite.close(other) && !sqlite.close(other) && sqlite.close(only) && sqlite.close(db));
+check("the number of a closed one is not used again", sqlite.open(":memory:").id > db.id + 2);
+db = sqlite.open("a.db");
+check("it is still there", sqlite.run(db, "SELECT n FROM t").rows[0].n == 2.5);
+if (failed == 0) { console.log("ok " + checks + " checks"); }

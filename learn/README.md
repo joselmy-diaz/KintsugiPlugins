@@ -36,7 +36,7 @@ cuadrático medio de la última vuelta y `losses`, el de todas. `learn.gpu()` da
 
 - Aprende con Adam y propagación hacia atrás, en números de 32 bits.
 - Valen los códigos `softsign`, `tanh`, `sigmoid`, `relu`, `leaky` y `linear`, también
-  mezclados. `step` y las fórmulas propias no: no se sabe su pendiente.
+  mezclados. `step`, las fórmulas propias y los bloques de código no: no se sabe su pendiente.
 - Los números de entradas y salidas, mejor entre -1 y 1. Si la salida puede ser
   cualquiera, la última capa en `linear`: `neural.set_code(net, 2, null, "linear")`.
 - Hasta 33 capas de 65536 neuronas y 64 millones de pesos.

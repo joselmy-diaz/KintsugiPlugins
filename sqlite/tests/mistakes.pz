@@ -1,0 +1,17 @@
+!# import "sqlite"
+sqlite.open(3);
+sqlite.open("a.db", {mode: 1});
+sqlite.open("none/a.db");
+sqlite.open("mistakes.pz");
+sqlite.open("none.db", {readonly: true});
+var db = sqlite.open(":memory:");
+sqlite.run(db, 5);
+sqlite.run(db, "SELECT ?, ?, ?", [0, null, 2]);
+sqlite.run(db, "SELECT ?", {b: 1});
+sqlite.run(db, "SELECT ?", [[1]]);
+sqlite.run(db, "SELECT ?", 1);
+sqlite.close(db);
+sqlite.run(db, "SELECT 1");
+sqlite.script(db, "SELECT 1");
+sqlite.run(null, "SELECT 1");
+console.log("end");

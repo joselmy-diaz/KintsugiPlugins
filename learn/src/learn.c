@@ -204,6 +204,7 @@ static bool read_net(Job* job, KValue net) {
         if (!(size >= 1 && size <= MAX_SIZE) || size != floor(size)) BAD("a layer must have from 1 to %u neurons", MAX_SIZE);
         job->sizes[l] = (uint32_t)size;
         if (l == 0) continue;
+        if (dc_is_string(dc_array_get(code, l))) BAD("a network with a block of code (layer %u) cannot learn from examples", l);
         total += (uint64_t)job->sizes[l] * (job->sizes[l - 1] + 1u);
         job->code_count += job->sizes[l];
     }

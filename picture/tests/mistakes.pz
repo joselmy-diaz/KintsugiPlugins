@@ -1,0 +1,7 @@
+!# import "picture"
+picture.resize("half.png");
+picture.resize(3, "a.webp");
+picture.resize("half.png", "a.jpg");
+picture.resize("half.png", "a.webp", {width: 0});
+picture.resize("half.png", "a.webp", {size: 9});
+console.log("end");

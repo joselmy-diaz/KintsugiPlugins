@@ -1,7 +1,7 @@
 screen: "hello \u001b[0;31mred\u001b[0m\nliXe2\nxterm-256color\n20\n"
 exit: false 0 20 5
 styles: "\u001b[0;1;41mA\u001b[0;38;5;196mB\u001b[0;38;5;196;48;2;1;2;3mC\u001b[0;7mD\u001b[0m\n"
-cat: "abc\nabc\n\u001b[0;7m \u001b[0m\n"
+cat: "abc\nabc\n\u001b[?8801;1h \u001b[?8801l\n"
 ctrl+c: false 130
 keys: "033   [   A 001 303 251 033   [   Z"
 end: "27\n28\n29\n30\n"
@@ -15,5 +15,56 @@ resize: true
 size: "33\n6\n\n\n\n"
 not reading: true true
 echo: true
-all of it: "line 20000\nthe end\n\u001b[0;7m \u001b[0m"
+all of it: "line 20000\nthe end\n\u001b[?8801;1h \u001b[?8801l"
+attributes: "\u001b[0;2mA\u001b[0;3mB\u001b[0;4mC\u001b[0;9mD\u001b[0;1;2mE\u001b[0mF\n"
+underline: "\u001b[0;4mA\u001b[0mB\u001b[0;4mC\u001b[0mDE\n"
+colon colors: "\u001b[0;38;5;196mA\u001b[0;38;2;1;2;3mB\u001b[0;3;38;2;1;2;3;48;2;4;5;6mC\u001b[0m\n"
+prefixes: "abcd\n"
+wide: "日 X\n"
+wide wrap: "abc\n日d\n"
+wide no wrap: "ab日\n"
+wide exact: "ab日\nc"
+over first: "X b\n"
+over second: " Xb\n"
+wide over wide: " 字 語\n"
+erase: "a\n"
+erase n: "a  b\n"
+insert: "a   b\n"
+insert at the end: " abcd\n"
+delete: "a b\n"
+delete before: " b\n"
+marks: "éx日̀y\nabć̂\nz"
+too many marks: 9 2
+bad utf-8: "a�[31mb�cd\n"
+narrow: "ab\n日\n\u001b[?8801;1h \u001b[?8801l"
+wide again: "ab日\n\u001b[?8801;1h \u001b[?8801l\n"
+before: ["3","\u001b[0;41mred     \u001b[0m","$ xyz\u001b[?8801;1h \u001b[?8801l"] ["abcdefgh","ijkl","1"]
+narrow: ["\u001b[0;41mred \u001b[0m","$ xy","z\u001b[?8801;1h \u001b[?8801l"] ["abcd","efgh","ijkl"] 6
+wide: ["3","\u001b[0;41mred \u001b[0m","$ xyz\u001b[?8801;1h \u001b[?8801l"] ["abcdefghijkl","1","2"] 3
+tall: ["abcdefghijkl","1","2","3","\u001b[0;41mred \u001b[0m","$ xyz\u001b[?8801;1h \u001b[?8801l","",""] 0
+goes on: ["abcdefghijkl","1","2","3","\u001b[0;41mred \u001b[0m","$ xyz","end\u001b[?8801;1h \u001b[?8801l",""]
+full row: ["abc\u001b[?8801;1hd\u001b[?8801l","","",""]
+not joined: ["abcd","e","fghi","j\u001b[?8801;1h \u001b[?8801l"]
+under vim: ["abcde","fgZ\u001b[?8801;1h \u001b[?8801l",""]
+cursor underline: "a\u001b[?8801;2h日\u001b[?8801l\n"
+cursor bar: "\u001b[?8801;3ha\u001b[?8801l日\n"
+cursor hollow: "\u001b[?8801;4ha\u001b[?8801l日\n"
+cursor reset: "z\u001b[?8801;1h \u001b[?8801l\n"
+cursor hidden: "zy\n"
+not asked: false false
+asked: true true false true true true true
+sgr: "readyonE[<0;5;3ME[<0;6;3mE[<64;1;1ME[<81;1;1ME[<14;70;4Moff\u001b[?8801;1h \u001b[?8801l"
+not any more: false false
+drag: false true false true true
+drag sent: "dragE[<1;2;2ME[<33;3;2ME[<1;3;2many\u001b[?8801;1h \u001b[?8801l"
+any: true false
+any sent: "dragE[<1;2;2ME[<33;3;2ME[<1;3;2manyE[<35;4;2M\u001b[?8801;1h \u001b[?8801l"
+x10: true true
+x10 sent: "on 033   [   M   \"   !   \" 033   [   M   #   !   \""
+ended: false false false false
+half done: false
+done: true
+not closed: false
+too late: true
+modes: "E[?2026;2$yE[?2026;1$yE[?1006;2$yE[?25;1$yE[?9999;0$y"
 unknown: false null false

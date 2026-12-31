@@ -1,0 +1,12 @@
+wrong: false false false
+not taken: true false
+back: false true
+move: true
+moved: true true false false
+closed: true true
+adopted: 2 a note 
+the screen: ["4","5","é日\u001b[?8801;1h \u001b[?8801l"] ["1","2","3"] name
+it goes on: true
+new size: true
+ended: false 
+the other: true true

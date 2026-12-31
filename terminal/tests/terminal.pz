@@ -101,5 +101,149 @@ terminal.write(t, "the end\n");
 console.log("all of it:", to_json(until(t, "the end")));
 terminal.close(t);
 
+// La pantalla de un programa cuando termina.
+function shown(command, cols, rows) {
+    var t = terminal.open({command: command, cols: cols, rows: rows});
+    finish(t);
+    var text = terminal.screen(t);
+    terminal.close(t);
+    return to_json(text);
+}
+
+// Todos los estilos y lo que los quita; 4:3 es subrayado, no cursiva, y 4:0 lo quita.
+console.log("attributes:", shown("printf '\\033[2mA\\033[22;3mB\\033[23;4mC\\033[24;9mD\\033[29;1;2mE\\033[22mF'", 8, 2));
+console.log("underline:", shown("printf '\\033[4:3mA\\033[4:0mB\\033[21mC\\033[24;58:2::1:2:3mD\\033[58;5;4mE'", 8, 2));
+console.log("colon colors:", shown("printf '\\033[38:5:196mA\\033[38:2:1:2:3mB\\033[48:2::4:5:6;3mC'", 8, 2));
+// Una orden con prefijo no es la que lleva la misma letra: CSI ? u y CSI > 4;1 m no mueven ni subrayan.
+console.log("prefixes:", shown("printf 'ab\\033[?u\\033[>4;1m\\033[<u\\033[?1;2rcd'", 8, 2));
+
+// Lo ancho ocupa dos celdas: al final de la línea salta entero, y pisar una mitad borra la otra.
+console.log("wide:", shown("printf '日本\\033[1;4HX'", 8, 2));
+console.log("wide wrap:", shown("printf 'abc日d'", 4, 3));
+console.log("wide no wrap:", shown("printf '\\033[?7labc日'", 4, 2));
+console.log("wide exact:", shown("printf 'ab日c'", 4, 2));
+console.log("over first:", shown("printf '日b\\033[1;1HX'", 6, 2));
+console.log("over second:", shown("printf '日b\\033[1;2HX'", 6, 2));
+console.log("wide over wide:", shown("printf '日本語\\033[1;2H字'", 8, 2));
+console.log("erase:", shown("printf 'a日b\\033[1;3H\\033[K'", 6, 2));
+console.log("erase n:", shown("printf 'a日b\\033[1;2H\\033[X'", 6, 2));
+console.log("insert:", shown("printf 'a日b\\033[1;3H\\033[@'", 6, 2));
+console.log("insert at the end:", shown("printf 'abcd日\\033[1;1H\\033[@'", 6, 2));
+console.log("delete:", shown("printf 'a日b\\033[1;3H\\033[P'", 6, 2));
+console.log("delete before:", shown("printf 'a日b\\033[1;1H\\033[2P'", 6, 2));
+// Los combinados van con su letra, también si es ancha o la última de la línea, y no ocupan.
+console.log("marks:", shown("printf 'e\\314\\201x日\\314\\200y\\r\\nabc\\314\\201\\314\\202\\r\\n\\314\\201z'", 6, 3));
+t = terminal.open({command: "printf 'e'; for i in 1 2 3 4 5 6 7 8 9; do printf '\\314\\201'; done; printf x", cols: 6, rows: 2});
+finish(t);
+console.log("too many marks:", terminal.screen(t).length, terminal.info(t).cursor_col);
+terminal.close(t);
+// Bytes que no son UTF-8 (un ESC escrito con dos) no llegan a la pantalla.
+console.log("bad utf-8:", shown("printf 'a\\300\\233[31mb\\355\\240\\200c\\302\\205d'", 12, 2));
+// Al estrechar, las líneas se vuelven a partir (sin media letra) y, al ensanchar, se unen.
+t = terminal.open({command: "printf 'ab日\\n'; sleep 60", cols: 6, rows: 3});
+until(t, "日");
+terminal.resize(t, 3, 3);
+console.log("narrow:", to_json(terminal.screen(t)));
+terminal.resize(t, 6, 3);
+console.log("wide again:", to_json(terminal.screen(t)));
+terminal.close(t);
+
+// Un programa que dice algo con cada línea que recibe.
+function step(t, want) { terminal.write(t, "\n"); return until(t, want); }
+// También las del historial, y el cursor sigue detrás de lo mismo.
+function rows(t, scroll) { return to_json(terminal.screen(t, {scroll: scroll}).split("\n").map(l => l.replaceAll("\x1b[?8801;1h", "<").replaceAll("\x1b[?8801l", ">"))); }
+t = terminal.open({command: "printf 'abcdefghijkl\\n1\\n2\\n3\\n\\033[41mred\\033[K\\033[0m\\n$ xyz'; read x; printf 'end'; sleep 60", cols: 8, rows: 3});
+until(t, "xyz");
+console.log("before:", rows(t, 0), rows(t, 4));
+terminal.resize(t, 4, 3);
+console.log("narrow:", rows(t, 0), rows(t, 6), terminal.info(t).history);
+terminal.resize(t, 20, 3);
+console.log("wide:", rows(t, 0), rows(t, 3), terminal.info(t).history);
+terminal.resize(t, 20, 8);
+console.log("tall:", rows(t, 0), terminal.info(t).history);
+terminal.write(t, "\n");
+until(t, "end");
+console.log("goes on:", rows(t, 0));
+terminal.close(t);
+// Con la fila justa: lo siguiente empieza en otra. Y lo que no era una línea no se une.
+t = terminal.open({command: "printf 'abcd'; read x; printf 'e\\nfghi\\nj'; sleep 60", cols: 4, rows: 4});
+until(t, "abcd");
+terminal.resize(t, 2, 4); terminal.resize(t, 4, 4);
+console.log("full row:", rows(t, 0));
+terminal.write(t, "\n");
+until(t, "j");
+terminal.resize(t, 9, 4);
+console.log("not joined:", rows(t, 0));
+terminal.close(t);
+// Con vim o less abiertos se cambia lo de debajo, que vuelve al cerrarlos.
+t = terminal.open({command: "stty -echo; printf 'abcdefgh'; printf '\\033[?1049hfull'; read x; printf '\\033[?1049lZ'; sleep 60", cols: 8, rows: 3});
+until(t, "full");
+terminal.resize(t, 5, 3);
+terminal.write(t, "\n");
+console.log("under vim:", to_json(until(t, "Z").split("\n").map(l => l.replaceAll("\x1b[?8801;1h", "<").replaceAll("\x1b[?8801l", ">"))));
+terminal.close(t);
+
+// La forma del cursor (DECSCUSR), hueco sin el foco, sobre algo ancho y con ESC c, que la quita.
+t = terminal.open({command: "stty -echo; printf 'a日\\033[4 q\\033[1;3H'; read x; printf '\\033[6 q\\033[1;1H'; read x; printf '\\033cz'; read x; printf '\\033[?25ly'; read x", cols: 6, rows: 2});
+console.log("cursor underline:", to_json(until(t, "?8801;2h")));
+console.log("cursor bar:", to_json(step(t, "?8801;3h")));
+console.log("cursor hollow:", to_json(terminal.screen(t, {focused: false})));
+console.log("cursor reset:", to_json(step(t, "z")));
+console.log("cursor hidden:", to_json(step(t, "zy")));
+terminal.close(t);
+
+// El ratón: lo que recibe el programa. Antes de pedirlo, nada.
+function mouse(t, type, button, col, row, more = {}) { return terminal.mouse(t, {type: type, button: button, col: col, row: row, ...more}); }
+t = terminal.open({command: "stty raw -echo; printf ready; read x; printf '\\033[?1000h\\033[?1006hon'; head -c 49 | tr '\\033' E; printf '\\033[?1000loff'; sleep 60", cols: 70, rows: 4});
+until(t, "ready");
+console.log("not asked:", terminal.info(t).mouse, mouse(t, "down", "left", 0, 0));
+step(t, "on");
+console.log("asked:", terminal.info(t).mouse, mouse(t, "down", "left", 4, 2), mouse(t, "move", "left", 5, 2), mouse(t, "up", "left", 5, 2),
+            mouse(t, "wheel", "", 0, 0, {dy: 1}), mouse(t, "wheel", "", 0, 0, {dy: -0.5, ctrl: true}), mouse(t, "down", "right", 900, 900, {shift: true, alt: true}));
+console.log("sgr:", to_json(until(t, "off").trim()));
+console.log("not any more:", terminal.info(t).mouse, mouse(t, "down", "left", 0, 0));
+terminal.close(t);
+// ?1002: también al arrastrar, una vez por celda. ?1003: también sin botón.
+t = terminal.open({command: "stty raw -echo; printf '\\033[?1002h\\033[?1006hdrag'; head -c 28 | tr '\\033' E; printf '\\033[?1003hany'; head -c 10 | tr '\\033' E; sleep 60", cols: 70, rows: 4});
+until(t, "drag");
+console.log("drag:", mouse(t, "move", "", 1, 1), mouse(t, "down", "middle", 1, 1), mouse(t, "move", "middle", 1, 1), mouse(t, "move", "middle", 2, 1),
+            mouse(t, "up", "middle", 2, 1, {}));
+console.log("drag sent:", to_json(until(t, "any").trim()));
+console.log("any:", mouse(t, "move", "", 3, 1), mouse(t, "move", "", 3, 1));
+console.log("any sent:", to_json(until(t, "35;4;2M").trim()));
+terminal.close(t);
+// Sin ?1006, el formato de X10: ESC [ M y tres bytes; al soltar no dice qué botón.
+t = terminal.open({command: "stty raw -echo; printf '\\033[?1000hon'; head -c 12 | od -An -c", cols: 70, rows: 4});
+until(t, "on");
+console.log("x10:", mouse(t, "down", "right", 0, 1), mouse(t, "up", "right", 0, 1));
+finish(t);
+console.log("x10 sent:", to_json(terminal.screen(t).trim()));
+console.log("ended:", mouse(t, "down", "left", 0, 0), terminal.info(t).mouse, mouse(999, "down", "left", 0, 0), terminal.mouse(t, null));
+terminal.close(t);
+
+// ?2026: a mitad de una actualización no hay nada nuevo que ver, salvo que el programa tarde demasiado en cerrarla.
+function column(t, col) {
+    var info = terminal.info(t);
+    for (var n = 0; info.cursor_col != col && n < 500; n += 1) { await wait(0.01); info = terminal.info(t); }
+    return info;
+}
+t = terminal.open({command: "stty -echo; printf one; read x; printf '\\033[?2026htwo'; read x; printf 'three\\033[?2026l'; read x; printf '\\033[?2026hfour'; sleep 60", cols: 40, rows: 2});
+until(t, "one");
+terminal.write(t, "\n");
+console.log("half done:", column(t, 6).changed);
+terminal.write(t, "\n");
+console.log("done:", column(t, 11).changed);
+terminal.screen(t);
+terminal.write(t, "\n");
+console.log("not closed:", column(t, 15).changed);
+await wait(0.2);
+console.log("too late:", terminal.info(t).changed);
+terminal.close(t);
+// Lo que contesta a quien pregunta por un modo (DECRQM): 1 puesto, 2 no, 0 no lo conoce.
+t = terminal.open({command: "stty raw -echo; printf '\\033[?2026$p\\033[?2026h\\033[?2026$p\\033[?2026l\\033[?1006$p\\033[?25$p\\033[?9999$p'; head -c 53 | tr '\\033' E", cols: 70, rows: 2});
+finish(t);
+console.log("modes:", to_json(terminal.screen(t).trim()));
+terminal.close(t);
+
 // Una sesión que no existe.
 console.log("unknown:", terminal.write(999, "x"), to_json(terminal.screen(999)), terminal.close(999));

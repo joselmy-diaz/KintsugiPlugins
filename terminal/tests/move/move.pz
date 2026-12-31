@@ -1,0 +1,41 @@
+// Una sesión que pasa a otro proceso sin cortarse (terminal.move y terminal.adopt).
+!# import "terminal"
+var got = terminal.adopt();
+function until(t, want) {
+    var n = 0, screen = terminal.screen(t);
+    while (!screen.includes(want) && n < 500) { await wait(0.01); screen = terminal.screen(t); n += 1; }
+    return screen;
+}
+function plain(t, scroll) { return to_json(terminal.screen(t, {scroll: scroll}).split("\n").map(l => l.replaceAll("\x1b[?8801;1h", "<").replaceAll("\x1b[?8801l", ">"))); }
+
+if (got != null) {
+    // El otro proceso: lo de antes sigue ahí, también el historial, y el programa sigue contestando.
+    console.log("adopted:", got.ids.length, got.note, terminal.adopt());
+    var a = got.ids[0], b = got.ids[1];
+    console.log("the screen:", plain(a, 0), plain(a, 3), terminal.info(a).title);
+    terminal.write(a, "\n");
+    console.log("it goes on:", until(a, "after").includes("after"));
+    terminal.resize(a, 30, 3);
+    terminal.write(a, "\n");
+    console.log("new size:", until(a, "3 30").includes("3 30"));
+    var n = 0;
+    while (terminal.info(a).alive && n < 500) { await wait(0.01); n += 1; }
+    console.log("ended:", terminal.info(a).alive, terminal.info(a).exit_code);
+    console.log("the other:", terminal.info(b).alive, terminal.close(b));
+    exit(0);
+}
+var out = args()[1];
+var a = terminal.open({command: "printf '\\033]0;name\\007'; seq 1 5; printf 'é日'; read x; echo after; read x; stty size", cols: 20, rows: 3});
+var b = terminal.open({command: "sleep 60"});
+until(a, "日");
+console.log("wrong:", terminal.move([999], ["true"], ""), terminal.move([a], "true", ""), terminal.move([a, a], ["true"], ""));
+// Uno que no las coge: siguen aquí.
+console.log("not taken:", terminal.move([a], ["true"], ""), terminal.write(a, "x"));
+var n = 0;
+while (!terminal.write(a, "") && n < 500) { await wait(0.01); terminal.info(a); n += 1; }
+console.log("back:", terminal.info(a).moved, terminal.info(a).alive);
+console.log("move:", terminal.move([a, b], ["sh", "-c", "exec \"$1\" \"$2\" > \"$3\" 2>&1", "sh", args()[0], "move.pz", out], "a note"));
+n = 0;
+while (!(terminal.info(a).moved && terminal.info(b).moved) && n < 1000) { await wait(0.01); n += 1; }
+console.log("moved:", terminal.info(a).moved, terminal.info(b).moved, terminal.write(a, "x"), terminal.resize(a, 9, 9));
+console.log("closed:", terminal.close(a), terminal.close(b));
